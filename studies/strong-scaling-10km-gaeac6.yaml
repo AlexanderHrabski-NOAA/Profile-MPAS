@@ -7,18 +7,18 @@ study: strong-scaling-10km-gaeac6
 
 defaults:
   machine: gaeac6
-  account: CHANGEME        # your Gaea project; C6 has no default
+  account: sfs-cpu        # your Gaea project; C6 has no default
   resolution: 10km
   profile: native          # no Scalasca install is configured for C6 (config/machines.yaml)
   mpas:
     ref: MPAS-v8.4.2-1.19   # branch, tag, or hash; omit to use the submodule pin
   output: false
-  run_duration: "1_00:00:00"
+  run_duration: "2_00:00:00"
 
 experiments:
   - zip:
-      nodes: [16, 22, 32, 44, 64]
+      nodes: [32, 44, 64, 88, 128, 176, 256]
       # Carried over from the Ursa study; adjust once you have C6 timings.
-      walltime: ["02:30:00", "02:00:00", "01:30:00", "01:15:00", "01:00:00"]
+      walltime: ["03:00:00", "02:30:00", "02:00:00", "01:15:00", "01:00:00", "00:45:00","00:30:00"]
     sweep:
       tasks_per_node: [96, 192]
