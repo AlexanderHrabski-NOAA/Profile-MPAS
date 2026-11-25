@@ -28,7 +28,7 @@ def job(exp, mpas_bin):
         ntasks=exp.ntasks, cpus_per_task=exp.cpus_per_task,
         walltime=exp.walltime, mpas_bin=mpas_bin, machine=m.key,
         module=m.module, mpi=m.mpi, sbatch=m.sbatch,
-        srun_args=" ".join(m.srun_args))
+        srun_args=" ".join(m.srun_args), env=m.env)
 
 
 def namelist(exp, res):

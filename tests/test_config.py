@@ -250,3 +250,10 @@ def test_gaeac6_requires_llvm_compilers():
                                                    "mpifort": "ifx"}
     assert dict(m["ursa"].wrapper_compilers) == {"mpiicx": "icx", "mpiicpx": "icpx",
                                                  "mpiifx": "ifx"}
+
+
+def test_machine_env_must_be_a_mapping(tmp_path):
+    p = tmp_path / "m.yaml"
+    p.write_text("x: {module: m, lmod_init: /i, mpi: cray, qos: q, env: [A=1]}\n")
+    with pytest.raises(SetupError, match="env must be a mapping"):
+        config.load_machines(p)

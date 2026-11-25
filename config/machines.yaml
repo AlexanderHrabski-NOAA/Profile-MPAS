@@ -14,6 +14,7 @@
 # srun_args   extra arguments for the `srun` that launches MPAS
 # compute_fs  path prefix of the only file system the compute nodes mount; the driver
 #             refuses to stage runs, builds, or data that resolve outside it
+# env         mapping of environment variables exported in the job card, before MPAS starts
 # scalasca    mapping {modulepath, module} for the Scalasca install; omit when there is none,
 #             and `profile: scalasca` is then refused on that machine
 #
@@ -49,6 +50,15 @@ gaeac6:
     - --hint=nomultithread
     - --cpu-bind=cores
   compute_fs: /gpfs/f6
+  # Slingshot (CXI) libfabric settings for very large runs; see `man fi_cxi`.
+  env:
+    # Fall back to software matching when the NIC runs out of hardware match entries
+    # ("LE resources not recovered during flow control").
+    FI_CXI_RX_MATCH_MODE: hybrid
+    # Bigger overflow buffers (default 12 MB each) for unexpected eager messages
+    # ("OVERFLOW buffer list exhausted"). Costs memory on every rank: raise it only as
+    # far as the runs need.
+    FI_CXI_OFLOW_BUF_SIZE: 52428800
   # oneAPI LLVM compilers only; the modulefile pins them through MPICH_CC/CXX/FC.
   wrapper_compilers:
     mpicc: icx

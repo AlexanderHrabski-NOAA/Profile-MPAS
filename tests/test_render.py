@@ -75,6 +75,7 @@ def test_gaeac6_job_card():
     assert "MACHINE_ID=gaeac6" in job and "module load mpas/gaeac6.intel" in job
     assert "I_MPI" not in job and "scalasca" not in job
     assert "\nexport FI_CXI_RX_MATCH_MODE=hybrid\n" in job
+    assert "\nexport FI_CXI_OFLOW_BUF_SIZE=52428800\n" in job
     assert ("\nsrun -N 4 --tasks-per-node=192 --cpus-per-task=1 "
             "--hint=nomultithread --cpu-bind=cores /b/mpas_atmosphere\n") in job
 

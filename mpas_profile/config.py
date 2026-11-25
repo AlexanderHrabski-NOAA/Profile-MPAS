@@ -364,6 +364,7 @@ class Machine:
     compute_fs: Optional[str]         # None = compute nodes see everything
     wrapper_compilers: tuple          # ((mpi wrapper, compiler it must call), ...); () = unchecked
     scalasca: Optional[dict]          # {modulepath, module}; None = no Scalasca here
+    env: tuple = ()                   # ((NAME, value), ...) exported in the job card
 
 
 MPI_FLAVORS = ("intel", "cray")
@@ -380,11 +381,14 @@ def load_machines(path=None):
             scalasca = v.get("scalasca")
             if scalasca is not None and not isinstance(scalasca, dict):
                 raise ValueError("scalasca must be a mapping")
+            env = v.get("env") or {}
+            if not isinstance(env, dict):
+                raise ValueError("env must be a mapping")
             out[str(key)] = Machine(
                 str(key), v["module"], v["lmod_init"], v["mpi"], v.get("account"),
                 v["qos"], tuple(v.get("sbatch") or ()), tuple(v.get("srun_args") or ()),
                 v.get("compute_fs"), tuple((v.get("wrapper_compilers") or {}).items()),
-                scalasca)
+                scalasca, tuple((str(k), str(x)) for k, x in env.items()))
         except (KeyError, TypeError, ValueError) as e:
             raise SetupError(f"{path}: bad entry for '{key}': {e!r}")
     return out
