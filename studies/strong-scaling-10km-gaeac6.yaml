@@ -14,11 +14,10 @@ defaults:
     ref: MPAS-v8.4.2-1.19   # branch, tag, or hash; omit to use the submodule pin
   output: false
   run_duration: "2_00:00:00"
+  tasks_per_node: 192
 
 experiments:
   - zip:
       nodes: [32, 44, 64, 88, 128, 176, 256]
       # Carried over from the Ursa study; adjust once you have C6 timings.
-      walltime: ["03:00:00", "02:30:00", "02:00:00", "01:15:00", "01:00:00", "00:45:00","00:30:00"]
-    sweep:
-      tasks_per_node: [96, 192]
+      walltime: ["02:00:00", "01:15:00", "01:00:00", "00:45:00","00:30:00","00:20:00","00:20:00"]
