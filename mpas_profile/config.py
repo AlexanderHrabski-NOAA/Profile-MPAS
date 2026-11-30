@@ -23,6 +23,7 @@ DEFAULTS = {
     "start_time": "2026-1-26_00:00:00",
     "run_duration": "7_00:00:00",
     "output": True,
+    "diagnostics": False,
 }
 EXPERIMENT_KEYS = set(DEFAULTS) | {
     "name", "resolution", "nodes", "tasks_per_node", "ntasks", "mpas", "pio",
@@ -62,6 +63,7 @@ class Experiment:
     pio_iotasks_per_node: Optional[int] = None  # set when num_iotasks/stride were derived
     pio_io_type: Optional[str] = None  # io_type on the output streams; None = MPAS default
     machine: str = DEFAULT_MACHINE    # a key in config/machines.yaml
+    diagnostics: bool = False         # node probes and a node monitor around the run
 
     @property
     def scorep(self):
@@ -71,6 +73,12 @@ class Experiment:
     @property
     def tag(self):
         return "prof" if self.scorep else "native"
+
+    @property
+    def build_tag(self):
+        """Experiments with the same build tag (and commit and machine) share one build.
+        `diagnostics` needs MPAS patched to write per-rank timers, which is its own build."""
+        return self.tag + "-diag" if self.diagnostics else self.tag
 
 
 @dataclass
@@ -223,6 +231,8 @@ def build_experiment(spec, where, machines=None):
     qos = spec.get("qos") or machine.qos
     if not isinstance(spec["output"], bool):
         raise SetupError(f"{where}: 'output' must be true or false.")
+    if not isinstance(spec["diagnostics"], bool):
+        raise SetupError(f"{where}: 'diagnostics' must be true or false.")
     profile = spec["profile"]
     if isinstance(profile, bool):
         profile = _PROFILE_ALIASES[profile]
@@ -234,6 +244,9 @@ def build_experiment(spec, where, machines=None):
         raise SetupError(f"{where}: 'profile: scalasca' is not set up on machine "
                          f"'{machine.key}' (no Scalasca install in config/machines.yaml). "
                          "Use 'profile: native', or add a 'scalasca' entry for the machine.")
+    if spec["diagnostics"] and profile != "native":
+        raise SetupError(f"{where}: 'diagnostics: true' needs 'profile: native' (the probe is "
+                         "built with the plain MPI compiler wrapper, not the Score-P one).")
     if not spec.get("resolution"):
         raise SetupError(f"{where}: 'resolution' is required.")
 
@@ -269,6 +282,8 @@ def build_experiment(spec, where, machines=None):
             parts.append(f"io{pio_n}s{pio_stride}")
         if io_type:
             parts.append(slug(io_type))
+        if spec["diagnostics"]:
+            parts.append("diag")
         if machine.key != DEFAULT_MACHINE:
             parts.append(machine.key)
         name = "_".join(parts)
@@ -283,6 +298,7 @@ def build_experiment(spec, where, machines=None):
         mpas_ref=None if ref is None else str(ref), mpas_repo=mpas.get("repo"),
         output=spec["output"], pio_num_iotasks=pio_n, pio_stride=pio_stride,
         pio_iotasks_per_node=pio_pn, pio_io_type=io_type, machine=machine.key,
+        diagnostics=spec["diagnostics"],
     )
 
 

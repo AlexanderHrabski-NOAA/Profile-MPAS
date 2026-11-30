@@ -111,3 +111,20 @@ def test_gaeac6_modulefile_with_scalasca(monkeypatch):
     mod = render.modulefile(True, "gaeac6")
     assert 'prepend_path("MODULEPATH", "/opt/mods")' in mod and 'load("scalasca/2.6.1")' in mod
     assert 'setenv("CMAKE_Fortran_COMPILER", "scorep-mpifort")' in mod
+
+
+def test_diagnostics_job_card():
+    plain = render.job(gaea(), "/b/mpas_atmosphere")
+    assert "diag" not in plain and "node-probe" not in plain
+    job = render.job(gaea(diagnostics=True), "/b/mpas_atmosphere")
+    launch = "-N 4 --tasks-per-node=192 --cpus-per-task=1 --hint=nomultithread --cpu-bind=cores"
+    pre = f"srun {launch} ./diag/node-probe > diag/probe.pre.txt"
+    mpas = f"\nsrun {launch} /b/mpas_atmosphere\nMPAS_STATUS=$?\n"
+    post = f"srun {launch} ./diag/node-probe > diag/probe.post.txt"
+    monitor = "srun --overlap -N 4 --ntasks-per-node=1"
+    # probe, then the monitor, then MPAS, then stop the monitor and probe again
+    assert job.index(pre) < job.index(monitor) < job.index(mpas) < job.index("touch diag/stop") \
+        < job.index(post)
+    assert job.rstrip().endswith("exit $MPAS_STATUS")                  # MPAS's status survives
+    # the MPAS launch line is the one a plain card has
+    assert "\nsrun " + launch + " /b/mpas_atmosphere\n" in plain

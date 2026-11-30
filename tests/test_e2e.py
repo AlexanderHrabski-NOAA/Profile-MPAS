@@ -62,6 +62,12 @@ def world(tmp_path):
     run("git", "init", "-q", "-b", "main", cwd=ext)
     run("git", "-c", "user.name=t", "-c", "user.email=t@t", "add", "-A", cwd=ext)
     run("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "ext", cwd=ext)
+    # the two real MPAS files the diagnostics patch edits, so that it can be applied
+    fw = SRC / "MPAS-Model" / "src" / "framework"
+    if (fw / "mpas_timer.F").exists():
+        (mpas / "src" / "framework").mkdir(parents=True)
+        for f in ("mpas_timer.F", "mpas_dmpar.F"):
+            shutil.copy(fw / f, mpas / "src" / "framework" / f)
     run("git", "init", "-q", "-b", "main")
     run("git", "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(ext), "ext")
     run("git", "-c", "user.name=t", "-c", "user.email=t@t", "add", "-A")
@@ -250,3 +256,33 @@ def test_ursa_build_refuses_a_wrapper_that_is_not_ifx(world):
     assert r.returncode != 0 and "'mpiifx' does not call ifx" in r.stderr
     log = world.log.read_text()
     assert "build.sh" not in log and "sbatch" not in log
+
+
+@pytest.mark.skipif(not (SRC / "MPAS-Model" / "src" / "framework" / "mpas_timer.F").exists(),
+                    reason="MPAS-Model submodule not checked out")
+def test_diagnostics_are_staged(world):
+    gaea_fs(world)
+    s = study(world.mpas, nodes=(2,), machine="gaeac6", account="acct", profile="native",
+              tasks_per_node=192, diagnostics=True)
+    r = world.go(s, env_extra={"EXPECT_MODULE": "gaeac6.intel"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    # its own build, with the patch applied to the clone, and the stamp says so
+    builds = world.root / "runs/t/builds"
+    b = next(builds.iterdir())
+    assert b.name.endswith("-native-diag-gaeac6")
+    assert "mpas_timer_rank_times_open" in (b / "src/framework/mpas_timer.F").read_text()
+    assert (b / "src/framework/mpas_timer_rank_times.inc").is_file()
+    assert "patch mpas-rank-timers.patch " in (b / ".build-ok").read_text()
+    e = world.root / "runs/t/experiments/60km_v1_native_n2x192_diag_gaeac6"
+    assert (e / "diag/node-probe.c").is_file() and (e / "diag/node-monitor.sh").is_file()
+    assert "export MPAS_RANK_TIMERS=diag/rank_timers" in (e / "job.fcst").read_text()
+    assert (e / "diag/node-monitor.sh").stat().st_mode & 0o111      # executable
+    assert "./diag/node-probe" in (e / "job.fcst").read_text()
+    prov = yaml.safe_load((e / "provenance.yaml").read_text())
+    assert prov["experiment"]["diagnostics"] is True
+    assert prov["mpas"]["patches"][0]["name"] == "mpas-rank-timers.patch"
+    assert len(prov["mpas"]["patches"][0]["sha256"]) == 64
+    # a second run reuses that build instead of patching and building again
+    r = world.go(s, "-o", env_extra={"EXPECT_MODULE": "gaeac6.intel"})
+    assert r.returncode == 0 and "Reusing build" in r.stdout, r.stdout + r.stderr
+    assert world.log.read_text().count("build.sh") == 1

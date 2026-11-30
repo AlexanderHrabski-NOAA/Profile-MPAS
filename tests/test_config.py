@@ -257,3 +257,15 @@ def test_machine_env_must_be_a_mapping(tmp_path):
     p.write_text("x: {module: m, lmod_init: /i, mpi: cray, qos: q, env: [A=1]}\n")
     with pytest.raises(SetupError, match="env must be a mapping"):
         config.load_machines(p)
+
+
+def test_diagnostics_key():
+    base = {"resolution": "60km", "nodes": 2, "tasks_per_node": 96, "profile": "native"}
+    off = config.build_experiment(base, "t")
+    on = config.build_experiment({**base, "diagnostics": True}, "t")
+    assert off.diagnostics is False and "diag" not in off.name        # existing names unchanged
+    assert on.diagnostics is True and on.name == "60km_pinned_native_n2x96_diag"
+    with pytest.raises(SetupError, match="diagnostics.*true or false"):
+        config.build_experiment({**base, "diagnostics": "yes"}, "t")
+    with pytest.raises(SetupError, match="needs 'profile: native'"):
+        config.build_experiment({**base, "profile": "scalasca", "diagnostics": True}, "t")

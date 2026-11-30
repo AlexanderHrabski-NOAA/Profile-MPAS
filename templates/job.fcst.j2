@@ -46,4 +46,43 @@ unset SLURM_MEM_PER_CPU SLURM_MEM_PER_GPU SLURM_MEM_PER_NODE
 export SCOREP_TOTAL_MEMORY=4095M
 {% endif %}
 
-{% if profile %}scalasca --analyze {% endif %}srun -N {{ nodes }} {% if tasks_per_node %}--tasks-per-node={{ tasks_per_node }}{% else %}-n {{ ntasks }}{% endif %} --cpus-per-task={{ cpus_per_task }}{% if srun_args %} {{ srun_args }}{% endif %} {{ mpas_bin }}
+{% set launch = "-N " ~ nodes ~ " " ~ ("--tasks-per-node=" ~ tasks_per_node if tasks_per_node else "-n " ~ ntasks) ~ " --cpus-per-task=" ~ cpus_per_task ~ (" " ~ srun_args if srun_args else "") %}
+{% if diagnostics %}
+# ---- node diagnostics: a per-rank probe before and after MPAS, and a monitor beside it ----
+# Read them with diag-report.py. Nothing here may stop the model from running.
+mkdir -p diag/monitor
+rm -f diag/stop
+scontrol show hostnames "$SLURM_JOB_NODELIST" | sort > diag/nodes.txt
+env | grep -E '^(SLURM_|FI_|MPICH_|OMP_)' | sort > diag/env.txt
+scontrol show job "$SLURM_JOB_ID" > diag/job.txt 2>&1
+
+# The patched MPAS (see config/diag/mpas-rank-timers.patch) then writes every rank's timer
+# totals to diag/rank_timers.{txt,bin} when it finishes.
+export MPAS_RANK_TIMERS=diag/rank_timers
+
+DIAG_PROBE=0
+if $CC -O2 -o diag/node-probe diag/node-probe.c > diag/probe.build.txt 2>&1; then
+  DIAG_PROBE=1
+  srun {{ launch }} ./diag/node-probe > diag/probe.pre.txt 2> diag/probe.pre.err
+else
+  echo "diag: could not build the node probe (see diag/probe.build.txt)" >&2
+fi
+
+srun --overlap -N {{ nodes }} --ntasks-per-node=1 --cpus-per-task=1 --cpu-bind=none \
+     ./diag/node-monitor.sh diag > /dev/null 2> diag/monitor.err &
+DIAG_MONITOR_PID=$!
+
+{% endif %}
+{% if profile %}scalasca --analyze {% endif %}srun {{ launch }} {{ mpas_bin }}
+{% if diagnostics %}
+MPAS_STATUS=$?
+
+touch diag/stop
+sleep 20
+kill $DIAG_MONITOR_PID 2> /dev/null
+wait $DIAG_MONITOR_PID 2> /dev/null
+if [ "$DIAG_PROBE" = 1 ]; then
+  srun {{ launch }} ./diag/node-probe > diag/probe.post.txt 2> diag/probe.post.err
+fi
+exit $MPAS_STATUS
+{% endif %}

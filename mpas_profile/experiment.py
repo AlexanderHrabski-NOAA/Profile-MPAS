@@ -77,6 +77,8 @@ def stage(exp, res, edir, bdir, mpas_info, gpmetis_cmd):
     shutil.copy(REPO / "utils" / "module-setup.sh", edir)
     if exp.scorep:
         shutil.copy(REPO / "config" / "scalasca" / "scorep.filt", edir)
+    if exp.diagnostics:
+        shutil.copytree(REPO / "config" / "diag", edir / "diag")
 
     # Large data is linked.
     for d in data_dirs(res):

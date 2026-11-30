@@ -1,0 +1,49 @@
+# Try to reproduce the slow 128- and 256-node runs of strong-scaling-10km-gaeac6, with node
+# diagnostics on (see "Node diagnostics" in the README).
+#
+# What the first study showed: at 128 and 256 nodes the compute-only kernels (mp_wsm6,
+# atm_advance_scalars*, diagnostic_fields) had parallel efficiency ~0.4 instead of ~0.8-0.95,
+# i.e. the slowest rank ran ~2.5x slower than the average rank. 176 nodes, between them, was
+# clean, and the partition files are balanced (max/mean cells <= 1.017 at every size).
+#
+# Reading the outcome:
+#   - the slowdown comes back in both 128-node runs, in the same timers, with the same
+#     hosts flagged        -> a bad node or a binding problem (see diag-report.py; its
+#     "per-rank timers" section names the slow ranks and their hosts directly)
+#   - it comes back every time but on different hosts          -> not one node; look at
+#     binding / the environment (diag/env.txt) and the load on the machine
+#   - it disappears in one or both reruns                      -> it was the allocation
+#   - the 176-node control is slow this time                   -> then it is not the size
+#
+# This is its own study, so it makes its own build (one MPAS build, on the login node, before
+# anything is submitted) and leaves runs/strong-scaling-10km-gaeac6 untouched. The MPAS ref is
+# pinned to the same tag as in the first study. Because of `diagnostics: true` the build has
+# config/diag/mpas-rank-timers.patch applied: the model code is the same except that, at the
+# end of the run, it also writes every rank's timer totals (diag/rank_timers.*). The timed
+# regions are not touched.
+#
+# Run on a C6 login node (gaea61-gaea66), from a clone under /gpfs/f6, with:
+#   ./build-and-run.py studies/repro-slow-ranks-10km-gaeac6.yaml
+# Afterwards, for each experiment:
+#   ./diag-report.py runs/repro-slow-ranks-10km-gaeac6/experiments/<name>
+#   ./plot-timing.py runs/repro-slow-ranks-10km-gaeac6 --save out
+study: repro-slow-ranks-10km-gaeac6
+
+defaults:
+  machine: gaeac6
+  account: sfs-cpu
+  resolution: 10km
+  profile: native
+  mpas:
+    ref: MPAS-v8.4.2-1.19
+  output: false
+  run_duration: "2_00:00:00"   # as before, so step statistics compare directly (1_00:00:00 halves the cost)
+  tasks_per_node: 192
+  diagnostics: true            # probes before/after, a monitor beside the run (~1 min extra per job)
+
+experiments:
+  - zip:
+      nodes: [128, 128, 256, 176]
+      name: [10km_repro_n128x192_a, 10km_repro_n128x192_b, 10km_repro_n256x192_a, 10km_repro_n176x192_control]
+      # The original wall times plus ~10 minutes for the probes and the monitor.
+      walltime: ["00:40:00", "00:40:00", "00:30:00", "00:30:00"]

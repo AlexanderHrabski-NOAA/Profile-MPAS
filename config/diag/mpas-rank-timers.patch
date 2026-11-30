@@ -1,0 +1,286 @@
+diff --git a/src/framework/mpas_dmpar.F b/src/framework/mpas_dmpar.F
+index 9e944fb..9952e8e 100644
+--- a/src/framework/mpas_dmpar.F
++++ b/src/framework/mpas_dmpar.F
+@@ -39,7 +39,7 @@ module mpas_dmpar
+                        MPI_THREAD_SERIALIZED, MPI_THREAD_FUNNELED, MPI_THREAD_MULTIPLE, MPI_STATUS_IGNORE
+    use mpi_f08, only : MPI_Query_thread, MPI_Comm_dup
+    use mpi_f08, only : MPI_Init_thread , MPI_Init, MPI_Comm_rank, MPI_Comm_size, MPI_Finalize, &
+-                       MPI_Comm_free, MPI_Abort, MPI_Bcast, MPI_Allreduce, MPI_Scatterv, MPI_Recv, &
++                       MPI_Comm_free, MPI_Abort, MPI_Bcast, MPI_Allreduce, MPI_Gather, MPI_Scatterv, MPI_Recv, &
+                        MPI_Send, MPI_Request, MPI_Irecv, MPI_Isend, MPI_Wait, MPI_Wtime, MPI_Test
+    use mpi_f08, only : MPI_SUM, MPI_MIN, MPI_MAX, MPI_MINLOC, MPI_MAXLOC
+ #else
+@@ -95,6 +95,8 @@ include 'mpif.h'
+    public :: mpas_dmpar_init
+    public :: mpas_dmpar_finalize
+    public :: mpas_dmpar_abort
++   public :: mpas_dmpar_gather_real8
++   public :: mpas_dmpar_gather_char16
+    public :: mpas_dmpar_bcast_int
+    public :: mpas_dmpar_bcast_ints
+    public :: mpas_dmpar_bcast_real
+@@ -1028,6 +1030,72 @@ include 'mpif.h'
+ 
+    end subroutine mpas_dmpar_max_real!}}}
+ 
++!-----------------------------------------------------------------------
++!  routine mpas_dmpar_gather_real8
++!
++!> \brief MPAS dmpar gather of double precision values to the IO node.
++!> \details
++!>  Every processor contributes nlocal values. On the IO node, global(1:nlocal*nprocs) holds
++!>  them in rank order. global is not referenced on the other processors. Used by the
++!>  per-rank timer report (mpas_timer_rank_times.inc).
++!
++!-----------------------------------------------------------------------
++   subroutine mpas_dmpar_gather_real8(dminfo, local, nlocal, global)!{{{
++
++      implicit none
++
++      type (dm_info), intent(in) :: dminfo !< Input: Domain information
++      integer, intent(in) :: nlocal !< Input: Number of values from each processor
++      real(kind=R8KIND), dimension(nlocal), intent(in) :: local !< Input: This processor's values
++      real(kind=R8KIND), dimension(*), intent(inout) :: global !< Output: All values (IO node only)
++
++      integer :: mpi_ierr, threadNum
++
++      threadNum = mpas_threading_get_thread_num()
++
++      if ( threadNum == 0 ) then
++#ifdef _MPI
++         call MPI_Gather(local, nlocal, MPI_DOUBLE_PRECISION, global, nlocal, MPI_DOUBLE_PRECISION, &
++                         IO_NODE, dminfo % comm, mpi_ierr)
++#else
++         global(1:nlocal) = local(1:nlocal)
++#endif
++      end if
++
++   end subroutine mpas_dmpar_gather_real8!}}}
++
++!-----------------------------------------------------------------------
++!  routine mpas_dmpar_gather_char16
++!
++!> \brief MPAS dmpar gather of one 16-character string per processor to the IO node.
++!> \details
++!>  On the IO node, global(i) holds the string from the processor with rank i-1. global is
++!>  not referenced on the other processors.
++!
++!-----------------------------------------------------------------------
++   subroutine mpas_dmpar_gather_char16(dminfo, local, global)!{{{
++
++      implicit none
++
++      type (dm_info), intent(in) :: dminfo !< Input: Domain information
++      character(len=16), intent(in) :: local !< Input: This processor's string
++      character(len=16), dimension(*), intent(inout) :: global !< Output: All strings (IO node only)
++
++      integer :: mpi_ierr, threadNum
++
++      threadNum = mpas_threading_get_thread_num()
++
++      if ( threadNum == 0 ) then
++#ifdef _MPI
++         call MPI_Gather(local, 16, MPI_CHARACTER, global, 16, MPI_CHARACTER, &
++                         IO_NODE, dminfo % comm, mpi_ierr)
++#else
++         global(1) = local
++#endif
++      end if
++
++   end subroutine mpas_dmpar_gather_char16!}}}
++
+ !-----------------------------------------------------------------------
+ !  routine mpas_dmpar_minloc_int
+ !
+diff --git a/src/framework/mpas_timer.F b/src/framework/mpas_timer.F
+index fa61001..88e4003 100644
+--- a/src/framework/mpas_timer.F
++++ b/src/framework/mpas_timer.F
+@@ -44,6 +44,13 @@
+ 
+         type (mpas_timer_root), pointer :: timer_root => null()
+ 
++        ! Per-rank timer report, a diagnostic that is off unless MPAS_RANK_TIMERS is set in the
++        ! environment (see mpas_timer_rank_times.inc).
++        logical :: rank_timers_on = .false.
++        integer :: rank_timers_bin = 0, rank_timers_txt = 0, rank_timers_count = 0
++        character (len=16), dimension(:), allocatable :: rank_timers_hosts
++        real (kind=R8KIND), dimension(:), allocatable :: rank_timers_buf
++
+         public :: mpas_timer_set_context, &
+                   mpas_timer_start, &
+                   mpas_timer_stop, &
+@@ -384,6 +391,7 @@
+ 
+ #ifdef MPAS_NATIVE_TIMERS
+           numThreads = mpas_threading_get_max_threads()
++          call mpas_timer_rank_times_open()
+           current_timer => timer_root % root_timer
+           levels = 1
+ 
+@@ -412,6 +420,8 @@
+                 current_timer % min_time(1) = minval(current_timer % min_time(:))
+                 current_timer % avg_time(1) = sum(current_timer % avg_time(:)) / numThreads
+ 
++                call mpas_timer_rank_times_add(current_timer)
++
+                 ! Synchronize timers across procs
+                 call mpas_dmpar_sum_real(timer_root  % dminfo, global_ave_total, global_time)
+                 global_ave_total = global_time / timer_root % dminfo % nprocs
+@@ -480,10 +490,14 @@
+                 end if
+              end if
+           end do
++
++          call mpas_timer_rank_times_close()
+ #endif
+ 
+         end subroutine mpas_timer_write!}}}
+ 
++#include "mpas_timer_rank_times.inc"
++
+ !***********************************************************************
+ !
+ !  routine mpas_timer_init
+diff --git a/src/framework/mpas_timer_rank_times.inc b/src/framework/mpas_timer_rank_times.inc
+new file mode 100644
+index 0000000..4dc37f3
+--- /dev/null
++++ b/src/framework/mpas_timer_rank_times.inc
+@@ -0,0 +1,135 @@
++!***********************************************************************
++!
++!  Per-rank timer report (a diagnostic for finding slow ranks and nodes)
++!
++!> \details
++!> The native timers already keep every timer's total and its slowest single call on every
++!> rank, then reduce them to the min/max/average that mpas_timer_write prints. This reports
++!> the values before they are reduced. It reads data the timers have already collected, so it
++!> adds nothing to the timed regions of the run: the cost is one small MPI_Gather per timer
++!> inside mpas_timer_write, which runs once, at the end.
++!>
++!> It is off unless MPAS_RANK_TIMERS is set in the environment. Its value is the path prefix of
++!> the output ("1" means ./rank_timers). Two files are written, by rank 0:
++!>
++!>    <prefix>.txt   header: nranks, then one "H <rank> <host>" line per rank, then one
++!>                   "T <index> <calls> <timer path>" line per timer, in the order of the
++!>                   timer table, and a final "END <number of timers>" line
++!>    <prefix>.bin   float64, stream access, indexed [timer][rank][2]:
++!>                   the rank's total time in the timer, then its slowest single call (seconds)
++!>
++!> The host is $SLURMD_NODENAME (else $HOSTNAME). Every rank must see the same environment, as
++!> they do under srun. diag-report.py in the profiling repository reads these files.
++!
++!-----------------------------------------------------------------------
++        subroutine mpas_timer_rank_times_open()!{{{
++
++          character (len=StrKIND) :: value, prefix
++          character (len=16) :: host
++          integer :: flag, stat, stat_txt, nprocs, myrank, i
++
++          nprocs = timer_root % dminfo % nprocs
++          myrank = timer_root % dminfo % my_proc_id
++
++          ! Rank 0 decides, so that every rank takes part in the gathers or none does.
++          flag = 0
++          value = ''
++          if ( myrank == 0 ) then
++             call get_environment_variable('MPAS_RANK_TIMERS', value, status=stat)
++             if ( stat == 0 .and. len_trim(value) > 0 .and. trim(value) /= '0' ) flag = 1
++          end if
++          call mpas_dmpar_bcast_int(timer_root % dminfo, flag)
++          rank_timers_on = ( flag == 1 )
++          if ( .not. rank_timers_on ) return
++
++          host = ''
++          call get_environment_variable('SLURMD_NODENAME', host, status=stat)
++          if ( len_trim(host) == 0 ) call get_environment_variable('HOSTNAME', host, status=stat)
++          if ( len_trim(host) == 0 ) host = 'unknown'
++
++          if ( allocated(rank_timers_hosts) ) deallocate(rank_timers_hosts)
++          if ( allocated(rank_timers_buf) ) deallocate(rank_timers_buf)
++          if ( myrank == 0 ) then
++             allocate(rank_timers_hosts(nprocs))
++             allocate(rank_timers_buf(2 * nprocs))
++          else
++             allocate(rank_timers_hosts(1))
++             allocate(rank_timers_buf(1))
++          end if
++          call mpas_dmpar_gather_char16(timer_root % dminfo, host, rank_timers_hosts)
++
++          ! Unit 0 means "not writing": newunit= hands out negative numbers, never 0.
++          rank_timers_count = 0
++          rank_timers_bin = 0
++          rank_timers_txt = 0
++          if ( myrank == 0 ) then
++             prefix = 'rank_timers'
++             if ( trim(value) /= '1' ) prefix = value
++             open(newunit=rank_timers_bin, file=trim(prefix) // '.bin', access='stream', &
++                  form='unformatted', status='replace', action='write', iostat=stat)
++             open(newunit=rank_timers_txt, file=trim(prefix) // '.txt', status='replace', &
++                  action='write', iostat=stat_txt)
++             if ( stat /= 0 .or. stat_txt /= 0 ) then
++                call mpas_log_write('Could not open ' // trim(prefix) // '.bin/.txt; no per-rank timers.', &
++                                    MPAS_LOG_WARN)
++                rank_timers_bin = 0
++                rank_timers_txt = 0
++             else
++                write(rank_timers_txt, '(a)') '# MPAS per-rank timers; see mpas_timer_rank_times.inc'
++                write(rank_timers_txt, '(a,1x,i0)') 'nranks', nprocs
++                do i = 1, nprocs
++                   write(rank_timers_txt, '(a,1x,i0,1x,a)') 'H', i - 1, trim(rank_timers_hosts(i))
++                end do
++             end if
++          end if
++
++        end subroutine mpas_timer_rank_times_open!}}}
++
++
++        subroutine mpas_timer_rank_times_add(timer)!{{{
++
++          type (mpas_timer_node), pointer :: timer
++
++          type (mpas_timer_node), pointer :: ancestor
++          character (len=StrKIND) :: path
++          real (kind=R8KIND), dimension(2) :: mine
++
++          if ( .not. rank_timers_on ) return
++
++          ! This rank's own total over its threads and its slowest call, before they are
++          ! replaced by the global values.
++          mine(1) = real(timer % total_time(1), kind=R8KIND)
++          mine(2) = real(timer % max_time(1), kind=R8KIND)
++          call mpas_dmpar_gather_real8(timer_root % dminfo, mine, 2, rank_timers_buf)
++
++          rank_timers_count = rank_timers_count + 1
++          if ( rank_timers_bin /= 0 ) then
++             ! The path leaves out the root timer, as in the timer table's levels.
++             path = trim(timer % timer_name)
++             ancestor => timer % parent
++             do while ( associated(ancestor) )
++                if ( .not. associated(ancestor % parent) ) exit
++                path = trim(ancestor % timer_name) // '/' // trim(path)
++                ancestor => ancestor % parent
++             end do
++             write(rank_timers_txt, '(a,1x,i0,1x,i0,1x,a)') 'T', rank_timers_count, timer % calls, trim(path)
++             write(rank_timers_bin) rank_timers_buf
++          end if
++
++        end subroutine mpas_timer_rank_times_add!}}}
++
++
++        subroutine mpas_timer_rank_times_close()!{{{
++
++          if ( .not. rank_timers_on ) return
++
++          if ( rank_timers_bin /= 0 ) then
++             write(rank_timers_txt, '(a,1x,i0)') 'END', rank_timers_count
++             close(rank_timers_bin)
++             close(rank_timers_txt)
++          end if
++          if ( allocated(rank_timers_hosts) ) deallocate(rank_timers_hosts)
++          if ( allocated(rank_timers_buf) ) deallocate(rank_timers_buf)
++          rank_timers_on = .false.
++
++        end subroutine mpas_timer_rank_times_close!}}}

@@ -129,6 +129,7 @@ An entry can have both. The zipped pairs are then crossed with the `sweep`, so a
 | `account`, `qos` | from the machine (`fv3-cpu`, `batch` on Ursa; none, `normal` on Gaea C6) | Slurm account and QOS. Gaea C6 has no default account, so a study there must set `account`. |
 | `start_time`, `run_duration` | `2026-1-26_00:00:00`, `7_00:00:00` | Written to `config_start_time` and `config_run_duration`. |
 | `output` | `true` | `false` turns off all model output: restart, history, and diagnostics get `output_interval="none"`. Input streams are untouched. |
+| `diagnostics` | `false` | `true` adds node diagnostics around the run: a per-rank probe before and after MPAS and a monitor beside it. Needs `profile: native`. Adds `_diag` to the generated name. See [Node diagnostics](#node-diagnostics). |
 | `pio.num_iotasks` | `0` | `config_pio_num_iotasks`: how many ranks do file I/O. `0` means every rank does. |
 | `pio.stride` | `1` | `config_pio_stride`: rank spacing between I/O ranks. Needs `num_iotasks * stride <= ranks`. |
 | `pio.iotasks_per_node` | | Instead of the two above: put this many I/O ranks on every node. Sets `num_iotasks = nodes * k` and `stride = ranks_per_node // k`, so with 96 ranks per node `iotasks_per_node: 2` gives stride 48. `0` means every rank does I/O (same as the defaults above), which is handy as the baseline in a sweep. Cannot be combined with `num_iotasks` or `stride`. With `ntasks`, it must divide evenly across nodes. |
@@ -233,6 +234,27 @@ The job runs the binary inside the study's own `builds/` directory, not a shared
 `provenance.yaml` records the resolved experiment settings, the MPAS commit and build location, the commit of this repository (and whether it had uncommitted changes), a hash of the modulefile, the `gpmetis` command if one was run, and the job ID. The clone in `builds/` keeps its `origin` pointing at the repository it was cloned from, so `git -C builds/<build> remote -v` and `git -C builds/<build> log -1` tell you where the source came from.
 
 One thing to know: MPAS's `build.sh` reads the modulefile from inside its own tree, so the driver writes the rendered modulefile (`modulefiles/mpas/ursa.intel.lua`, or `gaeac6.intel.lua` on Gaea C6) into the clone before building. The clone's `git status` will therefore show that one file as changed (or added). This is expected.
+
+## Node diagnostics
+
+A run that is slow on only some ranks (one node with throttled clocks, a rank that lost its core binding, a daemon eating a core) shows up in MPAS's timers as poor parallel efficiency in kernels that do no communication, but the timers cannot say *which* node. Setting `diagnostics: true` on an experiment adds what is needed to tell:
+
+- **Probes.** Before MPAS starts and after it ends, the job builds `diag/node-probe.c` with `$CC` and runs it on every rank, with the same placement and binding as MPAS. Each rank does a fixed amount of CPU-bound work and a memory-bandwidth test (`triad`), in lockstep, and writes one line: host, rank, the core it ran on, how many CPUs it may use, its timings, and its core frequency under load. They land in `diag/probe.pre.txt` and `diag/probe.post.txt`. The probe takes a few seconds, plus the time `srun` needs to launch it.
+- **Monitor.** `diag/node-monitor.sh` runs once per node beside MPAS (as a second `srun --overlap` step) and samples every 15 s: load, free memory, mean CPU clock, processes stuck in I/O, CPU pressure, and the busiest non-MPAS processes. One file per node in `diag/monitor/`. Set `INTERVAL` in the job card to change the period. It needs Slurm 20.11 or newer for `--overlap`; if the step cannot start, the run is unaffected and `diag/monitor.err` says why.
+- **Per-rank timers.** MPAS's timer table only prints the minimum, maximum and average over ranks, so it can say that a kernel is imbalanced but not which rank is slow. With `diagnostics: true` the study builds MPAS with `config/diag/mpas-rank-timers.patch` applied (its own build, `<commit>-native-diag-<machine>`, with the patch's hash in `.build-ok`), and the job card sets `MPAS_RANK_TIMERS=diag/rank_timers`. When MPAS finishes it writes every rank's total time and slowest single call in every timer, with the rank's host, to `diag/rank_timers.txt` and `.bin` (the timer count × rank count × 16 bytes, about 25 MB for the 10 km case on 256 nodes). The patch only reads values the native timers already keep, and does nothing unless `MPAS_RANK_TIMERS` is set. It is written for `MPAS-v8.4.2-1.19`; on another ref the driver stops with the `git apply` error before anything is built.
+- **Context.** `diag/nodes.txt` (the allocation, one host per line), `diag/env.txt` (the `SLURM_`, `FI_`, `MPICH_`, `OMP_` environment) and `diag/job.txt` (`scontrol show job`).
+
+`diag-report.py` reads these and lists the nodes that stand out, and why:
+
+```bash
+./diag-report.py runs/<study>/experiments/<experiment>
+```
+
+From the per-rank timers it lists the timers with the largest gap between the slowest and the median rank, with the slowest ranks and their hosts, and the ranks that are slow (over 1.5 times the median rank) in at least a quarter of the timers and at least three. One slow timer is ordinary load imbalance, but a rank that is slow in many unrelated kernels is a slow rank or a slow node, and its host is listed as a suspect.
+
+A node is flagged by the probes and the monitor when a rank's fixed work takes more than 1.15 times the median rank's, its memory bandwidth is below 0.85 times the median, two ranks ran on the same CPU, its median clock is under 90% of the median node's, a non-MPAS process used more than 20% of a core, or five or more processes were stuck in uninterruptible I/O. A healthy run reports `suspects: none`. The thresholds are constants at the top of the script.
+
+The probes cost about a minute of the allocation each, so use `diagnostics` when investigating, not in every scaling run. The per-rank timers add nothing to the timed regions of the run, because they are written after `total time` has stopped: one small `MPI_Gather` per timer (32 timers in the 10 km case) and about 25 MB of output at 49152 ranks, at the very end. The monitor wakes once per sample on every node. `studies/repro-slow-ranks-10km-gaeac6.yaml` is a worked example. A probe that finds nothing does not clear the node: a fault that appears only after a long run, or only under MPAS's memory access pattern, would not show up in a few seconds.
 
 ## Looking at Profiles
 

@@ -71,8 +71,8 @@ def run(argv):
     builds = {}
     for e in study.experiments:
         source, sha = sources[e.name]
-        builds.setdefault((sha, e.scorep, e.machine),
-                          (source, build.build_dir(study_dir, sha, e.tag, e.machine)))
+        builds.setdefault((sha, e.scorep, e.machine, e.diagnostics),
+                          (source, build.build_dir(study_dir, sha, e.build_tag, e.machine)))
 
     print("\nExperiments:")
     table([[e.name, e.machine, e.resolution, e.nodes, e.ntasks, e.tasks_per_node or "-",
@@ -81,8 +81,9 @@ def run(argv):
            for e in study.experiments],
           ["name", "machine", "res", "nodes", "ranks", "tpn", "mpas", "profile", "output", "pio"])
     print(f"\nBuilds: {len(builds)}")
-    for (sha, scorep, machine), (source, bdir) in builds.items():
-        state = "reuse" if (bdir / build.STAMP).exists() and not args.rebuild else "build"
+    for (sha, scorep, machine, diag), (source, bdir) in builds.items():
+        patches = [build.DIAG_PATCH] if diag else []
+        state = "reuse" if build.is_built(bdir, sha, patches) and not args.rebuild else "build"
         print(f"  {bdir.name}  [{state}]")
 
     # Rendering every template now catches template errors before any build.
@@ -90,7 +91,7 @@ def run(argv):
         res = resolutions[e.resolution]
         render.namelist(e, res), render.streams(e, res), render.modulefile(e.scorep, e.machine)
         render.job(e, build.mpas_bin(
-            build.build_dir(study_dir, sources[e.name][1], e.tag, e.machine)))
+            build.build_dir(study_dir, sources[e.name][1], e.build_tag, e.machine)))
 
     needed = sorted({(e.resolution, e.ntasks) for e in study.experiments})
     gpmetis = {}
@@ -109,8 +110,9 @@ def run(argv):
     print("\nBuilding...")
     study_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy(args.setup, study_dir / "study.yaml")
-    for (sha, scorep, machine), (source, bdir) in builds.items():
-        build.ensure_build(bdir, source, sha, scorep, rebuild=args.rebuild, machine=machine)
+    for (sha, scorep, machine, diag), (source, bdir) in builds.items():
+        build.ensure_build(bdir, source, sha, scorep, rebuild=args.rebuild, machine=machine,
+                           patches=[build.DIAG_PATCH] if diag else [])
 
     print("\nPartitioning...")
     for key, n in needed:
@@ -121,12 +123,15 @@ def run(argv):
     for e in study.experiments:
         res = resolutions[e.resolution]
         source, sha = sources[e.name]
-        bdir = build.build_dir(study_dir, sha, e.tag, e.machine)
+        bdir = build.build_dir(study_dir, sha, e.build_tag, e.machine)
         edir = edirs[e.name]
         if edir.exists():
             shutil.rmtree(edir)
         mpas_info = {"ref": e.mpas_ref or "(submodule pin)", "commit": sha,
                      "source": str(source), "build": str(bdir)}
+        if e.diagnostics:
+            mpas_info["patches"] = [{"name": build.DIAG_PATCH.name,
+                                     "sha256": build.patch_digest(build.DIAG_PATCH)}]
         prov = experiment.stage(e, res, edir, bdir, mpas_info, gpmetis[(e.resolution, e.ntasks)])
         if args.no_submit:
             print(f"  {e.name}: staged")

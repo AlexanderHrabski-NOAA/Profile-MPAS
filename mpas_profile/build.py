@@ -1,5 +1,6 @@
 """Clone MPAS at a ref and build it. One build per (commit, scorep)."""
 
+import hashlib
 import shutil
 import subprocess
 from pathlib import Path
@@ -9,6 +10,9 @@ from .config import DEFAULT_MACHINE, load_machines
 
 DEFAULT_SOURCE = REPO / "MPAS-Model"
 STAMP = ".build-ok"
+# Applied to the clone of an experiment that sets `diagnostics: true`: MPAS then writes every
+# rank's timer totals (when MPAS_RANK_TIMERS is set), which diag-report.py reads.
+DIAG_PATCH = REPO / "config" / "diag" / "mpas-rank-timers.patch"
 
 # `module` is a shell function, so loading modules and building has to happen
 # in a single bash process. $1 is the clone, $2 the file that defines `module`
@@ -97,10 +101,26 @@ def mpas_bin(bdir):
     return Path(bdir) / "build" / "bin" / "mpas_atmosphere"
 
 
-def ensure_build(bdir, source, sha, scorep, rebuild=False, machine=DEFAULT_MACHINE):
-    """Clone and build unless a finished build already exists."""
+def patch_digest(patch):
+    return hashlib.sha256(Path(patch).read_bytes()).hexdigest()
+
+
+def stamp_text(sha, patches=()):
+    """What a finished build's stamp holds: the commit, and any patches (so that a changed
+    patch is not mistaken for the build that has it). Unpatched builds keep the plain form."""
+    return sha + "\n" + "".join(f"patch {Path(p).name} {patch_digest(p)}\n" for p in patches)
+
+
+def is_built(bdir, sha, patches=()):
+    stamp = Path(bdir) / STAMP
+    return stamp.exists() and stamp.read_text() == stamp_text(sha, patches)
+
+
+def ensure_build(bdir, source, sha, scorep, rebuild=False, machine=DEFAULT_MACHINE, patches=()):
+    """Clone and build unless a finished build already exists. `patches` are applied to the
+    clone (git apply) before it is built."""
     bdir = Path(bdir)
-    if (bdir / STAMP).exists() and not rebuild:
+    if is_built(bdir, sha, patches) and not rebuild:
         print(f"  Reusing build {bdir.name}")
         return
     if bdir.exists():
@@ -114,6 +134,14 @@ def ensure_build(bdir, source, sha, scorep, rebuild=False, machine=DEFAULT_MACHI
     print("  Initializing MPAS submodules")
     git("submodule", "update", "--init", "--recursive", "--quiet", cwd=bdir)
 
+    for patch in patches:
+        print(f"  Applying {Path(patch).name}")
+        r = git("apply", "--check", str(patch), cwd=bdir, check=False)
+        if r.returncode:
+            raise SetupError(f"{Path(patch).name} does not apply to MPAS {sha[:12]} "
+                             f"(it is written for MPAS-v8.4.2-1.19):\n{r.stderr.strip()}")
+        git("apply", str(patch), cwd=bdir)
+
     # build.sh reads the modulefile in the clone, so the rendered one goes there.
     m = load_machines()[machine]
     mod = bdir / "modulefiles" / "mpas" / f"{m.module}.lua"
@@ -126,4 +154,4 @@ def ensure_build(bdir, source, sha, scorep, rebuild=False, machine=DEFAULT_MACHI
                    check=True)
     if not mpas_bin(bdir).exists():
         raise SetupError(f"Build finished but {mpas_bin(bdir)} does not exist.")
-    (bdir / STAMP).write_text(sha + "\n")
+    (bdir / STAMP).write_text(stamp_text(sha, patches))
