@@ -413,12 +413,13 @@ def test_quality_shows_wall_minutes_per_forecast_day(study):
     import matplotlib.pyplot as plt
     runs = analysis.load_runs([study])
     ax = viz.build_figures(plt, runs)["quality"].axes[0]
-    assert ax.get_ylabel() == "wall minutes per forecast day"
+    assert ax.get_ylabel() == "wall minutes per forecast day (excluding startup)"
     heights = [p.get_height() for p in ax.patches]
-    expected = [r.summary["wall_s"] / 60 / (r.summary["sim_s"] / 86400) for r in runs]
+    # total time minus `initialize`; output stays in
+    expected = [(r.summary["wall_s"] - r.summary["initialize_s"]) / 60 / (r.summary["sim_s"] / 86400)
+                for r in runs]
     assert heights == pytest.approx(expected)
-    # the inverse of simulated days per day, in minutes
-    assert heights == pytest.approx([1440 / r.summary["sim_days_per_day"] for r in runs])
+    assert all(h < r.summary["wall_min_per_sim_day"] for h, r in zip(heights, runs))
 
 
 def test_breakdown_seconds_has_the_same_stacks_in_absolute_time(study):

@@ -219,6 +219,7 @@ def summarize(run):
     ranks = run.ntasks
     nodes = run.nodes
     integ = val("time integration")
+    init = val("initialize")
     writes = sum(log.stream_output) if log.stream_output else (
         0.0 if log.completed else None)
 
@@ -250,8 +251,16 @@ def summarize(run):
         "imbalance_lost_pct": 100 * lost / wall if lost is not None and wall else None,
         "sim_days_per_day": sim / wall if sim and wall else None,
         "wall_min_per_sim_day": wall / 60.0 / (sim / DAY) if sim and wall else None,
+        # Everything after startup (output included): total time minus the `initialize` timer.
+        "run_min_per_sim_day": ((wall - init) / 60.0 / (sim / DAY)
+                                if sim and wall and init is not None else None),
         "node_hours_per_sim_day": (nodes * wall / 3600.0 / (sim / DAY)
                                    if nodes and wall and sim else None),
+        "run_node_hours_per_sim_day": (nodes * (wall - init) / 3600.0 / (sim / DAY)
+                                       if nodes and wall and sim and init is not None else None),
+        "run_core_s_per_cell_step": ((wall - init) * ranks / (log.ncells * log.nsteps)
+                                     if wall and ranks and log.ncells and log.nsteps
+                                     and init is not None else None),
         "core_s_per_cell_step": (wall * ranks / (log.ncells * log.nsteps)
                                  if wall and ranks and log.ncells and log.nsteps else None),
         "warnings": log.messages.get("warnings"), "errors": log.messages.get("errors"),

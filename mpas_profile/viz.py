@@ -685,7 +685,7 @@ def fig_quality(plt, runs, xkey="ranks"):
     xs = lay.xs
     cols = lay.colors()
 
-    wmin = [r.summary["wall_min_per_sim_day"] for r in runs]
+    wmin = [r.summary["run_min_per_sim_day"] for r in runs]
     a_time.bar(xs, [v or 0 for v in wmin], color=cols, width=lay.width(0.6))
     for x, v in zip(xs, wmin):
         if v and len(runs) <= 10:
@@ -694,16 +694,17 @@ def fig_quality(plt, runs, xkey="ranks"):
     lay.legend(a_time, loc="upper left")
     if lay.grouped:
         a_time.set_ylim(0, max([v or 0 for v in wmin] + [0]) * 1.22)
-    a_time.set_ylabel("wall minutes per forecast day")
-    a_time.set_title("Time to forecast one day\n(lower is faster)")
+    a_time.set_ylabel("wall minutes per forecast day (excluding startup)")
+    a_time.set_title("Time to forecast one day, startup excluded\n(lower is faster)")
 
-    nh = [r.summary["node_hours_per_sim_day"] for r in runs]
+    nh = [r.summary["run_node_hours_per_sim_day"] for r in runs]
     if all(nh):
-        vals, ylabel, title = nh, "node-hours per simulated day", "Cost\n(lower is cheaper)"
+        vals, ylabel, title = (nh, "node-hours per simulated day (excluding startup)",
+                               "Cost, startup excluded\n(lower is cheaper)")
     else:
-        vals = [r.summary["core_s_per_cell_step"] for r in runs]
-        ylabel = "core-seconds per cell per step"
-        title = "Cost (nodes unknown, so per cell-step)\n(lower is cheaper)"
+        vals = [r.summary["run_core_s_per_cell_step"] for r in runs]
+        ylabel = "core-seconds per cell per step (excluding startup)"
+        title = "Cost, startup excluded (nodes unknown, so per cell-step)\n(lower is cheaper)"
     a_cost.bar(xs, [v or 0 for v in vals], color=cols, width=lay.width(0.6))
     for x, v in zip(xs, vals):
         if v and len(runs) <= 10:

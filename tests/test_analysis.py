@@ -123,6 +123,9 @@ def test_throughput_and_cost(tmp_path):
     assert s["sim_days_per_day"] == pytest.approx(600 / wall)
     assert s["node_hours_per_sim_day"] == pytest.approx(2 * wall / 3600 / (600 / 86400))
     assert s["core_s_per_cell_step"] == pytest.approx(wall * 192 / (40962 * 12))
+    run = wall - s["initialize_s"]
+    assert s["run_node_hours_per_sim_day"] == pytest.approx(2 * run / 3600 / (600 / 86400))
+    assert s["run_core_s_per_cell_step"] == pytest.approx(run * 192 / (40962 * 12))
 
 
 def test_step_stats_separate_the_first_step_and_spikes():
