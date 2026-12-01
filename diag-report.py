@@ -3,8 +3,8 @@
 
     ./diag-report.py runs/<study>/experiments/<experiment> [...]
 
-Reads <experiment>/diag/: probe.pre.txt and probe.post.txt (per-rank results of
-config/diag/node-probe.c, run before and after MPAS), monitor/<host>.log (samples taken
+Reads <experiment>/diag/: probe.pre.txt (per-rank results of config/diag/node-probe.c, run
+before MPAS starts), monitor/<host>.log (samples taken
 beside MPAS by config/diag/node-monitor.sh), and rank_timers.txt/.bin (every rank's total and
 slowest call in each MPAS timer, written by the patched MPAS). Prints the nodes that stand
 out, and why.
@@ -250,6 +250,47 @@ def rank_timer_analysis(hosts, timers, data):
     return rows, consistent, need
 
 
+def time_budget(hosts, timers, data):
+    """Where each rank's time in 'time integration' goes, or None if the timers are missing.
+
+    compute[r] is the sum of rank r's own timers directly under 'time integration' (children of
+    those timers are inside them already); outside[r] is the rest: communication, waiting for
+    slower ranks, and code no timer covers.
+    """
+    index = {path: i for i, (calls, path) in enumerate(timers)}
+    integ = index.get("time integration")
+    kids = [i for path, i in index.items()
+            if path.startswith("time integration/") and path.count("/") == 1]
+    if integ is None or not kids:
+        return None
+    n = len(hosts)
+    total = [data[integ][2 * r] for r in range(n)]
+    compute = [sum(data[i][2 * r] for i in kids) for r in range(n)]
+    return total, compute, [t - c for t, c in zip(total, compute)]
+
+
+def budget_report(hosts, timers, data, out):
+    budget = time_budget(hosts, timers, data)
+    if budget is None:
+        return
+    total, compute, outside = budget
+    integ = med(total)
+
+    def spread(v):
+        return f"{min(v):7.1f} {med(v):7.1f} {max(v):7.1f}"
+
+    out(f"\n   time budget of 'time integration' ({integ:.0f} s) per rank, seconds:      min  median     max")
+    out(f"     in its own timers (compute)                          {spread(compute)}")
+    out(f"     outside them (communication, waiting, untimed code)  {spread(outside)}")
+    pacers = sorted(range(len(hosts)), key=lambda r: outside[r])[:4]
+    out("     pacing ranks (least outside time): " + ", ".join(
+        f"{r}@{hosts[r]} (compute {compute[r]:.0f}, outside {outside[r]:.0f})" for r in pacers))
+    floor, typical = min(outside), med(outside)
+    out(f"     No rank spends less than {floor:.0f} s ({100 * floor / integ:.0f}% of the integration) outside its timers, "
+        f"so communication and untimed code\n     cost roughly that or less; the typical rank's other "
+        f"{typical - floor:.0f} s is mostly waiting for slower ranks.")
+
+
 def rank_timers_report(prefix, out):
     try:
         hosts, timers, data = read_rank_timers(prefix)
@@ -259,6 +300,7 @@ def rank_timers_report(prefix, out):
     rows, consistent, need = rank_timer_analysis(hosts, timers, data)
     out(f"\n== per-rank timers: {len(hosts)} ranks, {len(timers)} timers, {len(rows)} with a median "
         f"rank above {MIN_TIMER_S:g} s")
+    budget_report(hosts, timers, data, out)
     rows.sort(key=lambda r: r["max"] - r["median"], reverse=True)
     out(f"   largest max - median first (slow = over {RANK_SLOW:g}x the median rank)")
     out("   timer                                            median s  max/med  slow ranks (nodes)  slowest (rank@host)")
@@ -296,13 +338,12 @@ def report(exp_dir, out=print):
     if nodes.exists():
         out(f"   {len(nodes.read_text().split())} nodes in the allocation")
     suspects = defaultdict(list)
-    for label in ("pre", "post"):
-        p = diag / f"probe.{label}.txt"
-        if p.exists() and p.stat().st_size:
-            for h in probe_report(label, read_probe(p), out):
-                suspects[h].append(f"probe.{label}")
-        else:
-            out(f"\n== probe {label}: missing or empty")
+    p = diag / "probe.pre.txt"
+    if p.exists() and p.stat().st_size:
+        for h in probe_report("(before MPAS)", read_probe(p), out):
+            suspects[h].append("probe")
+    else:
+        out("\n== probe (before MPAS): missing or empty")
     if (diag / "monitor").is_dir():
         for h in monitor_report(diag / "monitor", out):
             suspects[h].append("monitor")

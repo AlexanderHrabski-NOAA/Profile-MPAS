@@ -46,7 +46,6 @@ def test_clean_run_flags_nothing(tmp_path):
     d = tmp_path / "diag"
     (d / "monitor").mkdir(parents=True)
     probe_file(d / "probe.pre.txt")
-    probe_file(d / "probe.post.txt")
     for n in range(4):
         monitor_file(d / "monitor" / f"c6n{n:04d}.log")
     suspects, text = run(tmp_path)
@@ -57,12 +56,11 @@ def test_slow_node_found_by_probe_and_clock(tmp_path):
     d = tmp_path / "diag"
     (d / "monitor").mkdir(parents=True)
     probe_file(d / "probe.pre.txt", slow_node="c6n0002")
-    probe_file(d / "probe.post.txt")                      # recovered by the end
     for n in range(4):
         monitor_file(d / "monitor" / f"c6n{n:04d}.log", mhz=1500 if n == 2 else 2800)
     suspects, text = run(tmp_path)
     assert set(suspects) == {"c6n0002"}
-    assert suspects["c6n0002"] == ["probe.pre", "monitor"]
+    assert suspects["c6n0002"] == ["probe", "monitor"]
     assert "clock 1500 MHz" in text
 
 
@@ -79,7 +77,7 @@ def test_ranks_sharing_a_cpu_and_busy_daemon(tmp_path):
 
 def test_missing_files_are_reported_not_fatal(tmp_path):
     suspects, text = run(tmp_path)
-    assert not suspects and "probe pre: missing" in text
+    assert not suspects and "probe (before MPAS): missing" in text
 
 
 def test_mpas_ranks_waiting_on_io_are_not_suspects(tmp_path):
@@ -122,3 +120,33 @@ def test_rank_timers_with_nothing_above_the_threshold_says_why(tmp_path):
     out = []
     assert diag_report.rank_timers_report(tmp_path / "rank_timers", out.append) == set()
     assert "no timer reached a median rank" in "\n".join(out) and "data is wrong" in "\n".join(out)
+
+
+def test_time_budget_finds_the_pacing_rank_and_the_floor(tmp_path):
+    """integration = 100 s everywhere; rank 7 computes 70 s (so it never waits), the rest ~40 s."""
+    from array import array
+    import sys
+    paths = ["total time", "time integration", "time integration/a", "time integration/b",
+             "time integration/a/c"]            # the nested timer is inside 'a' and must not be added again
+    n = 16
+    lines = ["# x", f"nranks {n}"] + [f"H {r} c6n{r // 8:04d}" for r in range(n)]
+    raw = array("d")
+    for t, path in enumerate(paths, 1):
+        lines.append(f"T {t} 10 {path}")
+        for r in range(n):
+            total = {"total time": 150.0, "time integration": 100.0, "time integration/a": 25.0 + 0.1 * (r % 5),
+                     "time integration/b": 15.0, "time integration/a/c": 9.0}[path]
+            if r == 7 and path == "time integration/a":
+                total = 55.0                      # compute 70 s
+            raw.extend([total, 0.01])
+    lines.append(f"END {len(paths)}")
+    (tmp_path / "rt.txt").write_text("\n".join(lines) + "\n")
+    if sys.byteorder == "little":
+        raw.byteswap()
+    (tmp_path / "rt.bin").write_bytes(raw.tobytes())
+    out = []
+    diag_report.rank_timers_report(tmp_path / "rt", out.append)
+    text = "\n".join(out)
+    assert "7@c6n0000 (compute 70, outside 30)" in text
+    assert "No rank spends less than 30 s (30% of the integration)" in text
+    assert "typical rank's other 30 s" in text      # median compute ~40.2 -> outside ~59.8

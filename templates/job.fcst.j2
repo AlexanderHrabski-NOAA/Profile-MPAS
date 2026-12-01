@@ -48,7 +48,7 @@ export SCOREP_TOTAL_MEMORY=4095M
 
 {% set launch = "-N " ~ nodes ~ " " ~ ("--tasks-per-node=" ~ tasks_per_node if tasks_per_node else "-n " ~ ntasks) ~ " --cpus-per-task=" ~ cpus_per_task ~ (" " ~ srun_args if srun_args else "") %}
 {% if diagnostics %}
-# ---- node diagnostics: a per-rank probe before and after MPAS, and a monitor beside it ----
+# ---- node diagnostics: a per-rank probe before MPAS, and a monitor beside it ----
 # Read them with diag-report.py. Nothing here may stop the model from running.
 mkdir -p diag/monitor
 rm -f diag/stop
@@ -60,9 +60,7 @@ scontrol show job "$SLURM_JOB_ID" > diag/job.txt 2>&1
 # totals to diag/rank_timers.{txt,bin} when it finishes.
 export MPAS_RANK_TIMERS=diag/rank_timers
 
-DIAG_PROBE=0
 if $CC -O2 -o diag/node-probe diag/node-probe.c > diag/probe.build.txt 2>&1; then
-  DIAG_PROBE=1
   srun {{ launch }} ./diag/node-probe > diag/probe.pre.txt 2> diag/probe.pre.err
 else
   echo "diag: could not build the node probe (see diag/probe.build.txt)" >&2
@@ -78,11 +76,7 @@ DIAG_MONITOR_PID=$!
 MPAS_STATUS=$?
 
 touch diag/stop
-sleep 20
 kill $DIAG_MONITOR_PID 2> /dev/null
 wait $DIAG_MONITOR_PID 2> /dev/null
-if [ "$DIAG_PROBE" = 1 ]; then
-  srun {{ launch }} ./diag/node-probe > diag/probe.post.txt 2> diag/probe.post.err
-fi
 exit $MPAS_STATUS
 {% endif %}

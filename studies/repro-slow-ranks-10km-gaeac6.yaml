@@ -39,11 +39,11 @@ defaults:
   output: false
   run_duration: "2_00:00:00"   # as before, so step statistics compare directly (1_00:00:00 halves the cost)
   tasks_per_node: 192
-  diagnostics: true            # probes before/after, a monitor beside the run (~1 min extra per job)
+  diagnostics: true            # a probe before the run, a monitor beside it (~1 min extra per job)
 
 experiments:
   - zip:
       nodes: [128, 128, 256, 176]
       name: [10km_repro_n128x192_a, 10km_repro_n128x192_b, 10km_repro_n256x192_a, 10km_repro_n176x192_control]
-      # The original wall times plus ~10 minutes for the probes and the monitor.
+      # The original wall times plus ~10 minutes for the probe and the monitor.
       walltime: ["00:40:00", "00:40:00", "00:30:00", "00:30:00"]

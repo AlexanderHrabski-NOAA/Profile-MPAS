@@ -1,0 +1,36 @@
+# One more 256-node run of the repro study, with a node kept out of the allocation.
+#
+# In 10km_repro_n256x192_a the pre-run probe found c6n1041 slower than the rest (23 of its 192
+# ranks over 1.15x the median rank, the worst up to 1.5x, clock 2400 MHz). This run avoids it:
+#
+#   SBATCH_EXCLUDE=c6n1041 ./build-and-run.py studies/repro-256-exclude-gaeac6.yaml
+#
+# (sbatch reads SBATCH_EXCLUDE as --exclude; the job card keeps `scontrol show job` in
+# diag/job.txt, whose ExcNodeList line records it.)
+#
+# Reading the outcome, against 10km_repro_n256x192_a (step mean 0.188 s, integration ~651 s):
+#   - step mean drops towards ~0.14 s (176 nodes: 0.199 s x 176/256)  -> that node was pacing the run
+#   - step mean stays ~0.19 s, the probe finds nothing                  -> not that node; look at the
+#     partition (halo sizes) and at scaling limits of 120 cells per rank
+#
+# Same study name as the repro study on purpose: its patched build is reused, and the
+# experiment name is new, so nothing there is overwritten (only runs/<study>/study.yaml is
+# replaced by this file).
+study: repro-slow-ranks-10km-gaeac6
+
+defaults:
+  machine: gaeac6
+  account: sfs-cpu
+  resolution: 10km
+  profile: native
+  mpas:
+    ref: MPAS-v8.4.2-1.19
+  output: false
+  run_duration: "2_00:00:00"
+  tasks_per_node: 192
+  diagnostics: true
+
+experiments:
+  - name: 10km_repro_n256x192_exclude
+    nodes: 256
+    walltime: "00:30:00"

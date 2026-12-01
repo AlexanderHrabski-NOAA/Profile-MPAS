@@ -120,11 +120,10 @@ def test_diagnostics_job_card():
     launch = "-N 4 --tasks-per-node=192 --cpus-per-task=1 --hint=nomultithread --cpu-bind=cores"
     pre = f"srun {launch} ./diag/node-probe > diag/probe.pre.txt"
     mpas = f"\nsrun {launch} /b/mpas_atmosphere\nMPAS_STATUS=$?\n"
-    post = f"srun {launch} ./diag/node-probe > diag/probe.post.txt"
     monitor = "srun --overlap -N 4 --ntasks-per-node=1"
-    # probe, then the monitor, then MPAS, then stop the monitor and probe again
-    assert job.index(pre) < job.index(monitor) < job.index(mpas) < job.index("touch diag/stop") \
-        < job.index(post)
+    # probe, then the monitor, then MPAS, then stop the monitor; the probe runs only once
+    assert job.index(pre) < job.index(monitor) < job.index(mpas) < job.index("touch diag/stop")
+    assert job.count("./diag/node-probe >") == 1 and "probe.post" not in job and "sleep" not in job
     assert job.rstrip().endswith("exit $MPAS_STATUS")                  # MPAS's status survives
     # the MPAS launch line is the one a plain card has
     assert "\nsrun " + launch + " /b/mpas_atmosphere\n" in plain
