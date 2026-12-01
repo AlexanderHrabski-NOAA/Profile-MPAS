@@ -61,7 +61,10 @@ def build_harness(patched, tmp):
     shutil.copy(patched / "mpas_timer_types.inc", tmp)
     shutil.copy(patched / "mpas_timer_rank_times.inc", tmp)
     shutil.copy(SRC / "tests" / "fortran" / "rank_timers_harness.F90", tmp)
-    subprocess.run(["mpif90", "-cpp", "-D_MPI", "-I.", "-o", "harness", "rank_timers_harness.F90"],
+    # -fconvert=big-endian as in MPAS's own Makefile (the Intel flag is -convert big_endian);
+    # without it the test would not notice the byte order of the file.
+    subprocess.run(["mpif90", "-cpp", "-D_MPI", "-fconvert=big-endian", "-I.", "-o", "harness",
+                    "rank_timers_harness.F90"],
                    cwd=tmp, check=True)
 
 
@@ -103,8 +106,9 @@ def test_rank_timers_off_by_default_and_with_zero(patched, tmp_path):
     assert r.returncode == 0 and (tmp_path / "rank_timers.bin").exists()
 
 
-def synth(prefix, nranks=64, ranks_per_node=8, slow_node=None, timers=None):
-    """Write rank_timers.txt/.bin as the patched MPAS would."""
+def synth(prefix, nranks=64, ranks_per_node=8, slow_node=None, timers=None, big_endian=True):
+    """Write rank_timers.txt/.bin as the patched MPAS would (big-endian, like all of its output)."""
+    import sys
     from array import array
     timers = timers or ["total time", "initialize", "time integration", "time integration/physics_get_tend",
                         "time integration/microphysics/mp_wsm6", "time integration/atm_advance_scalars",
@@ -120,6 +124,8 @@ def synth(prefix, nranks=64, ranks_per_node=8, slow_node=None, timers=None):
             raw.extend([base * (2.5 if slow else 1.0) + 0.01 * (r % 7), 0.02])
     lines.append(f"END {len(timers)}")
     Path(str(prefix) + ".txt").write_text("\n".join(lines) + "\n")
+    if big_endian and sys.byteorder == "little":
+        raw.byteswap()
     Path(str(prefix) + ".bin").write_bytes(raw.tobytes())
 
 
@@ -141,3 +147,17 @@ def test_report_flags_nothing_when_balanced_or_incomplete(tmp_path):
     out = []
     assert diag_report.rank_timers_report(tmp_path / "rank_timers", out.append) == set()
     assert "incomplete" in "\n".join(out)
+
+
+def test_report_reads_either_byte_order_and_refuses_garbage(tmp_path):
+    for big in (True, False):
+        synth(tmp_path / f"rt{big}", slow_node=3, big_endian=big)
+        out = []
+        assert diag_report.rank_timers_report(tmp_path / f"rt{big}", out.append) == {"c6n0003"}
+    # bytes that are not doubles of seconds in either order, as when a file is misread
+    synth(tmp_path / "bad", big_endian=True)
+    raw = (tmp_path / "bad.bin").read_bytes()
+    (tmp_path / "bad.bin").write_bytes(bytes((b * 37 + 11) % 256 for b in raw))
+    out = []
+    assert diag_report.rank_timers_report(tmp_path / "bad", out.append) == set()
+    assert "not plausible seconds" in "\n".join(out)

@@ -27,6 +27,11 @@ FREQ_FACTOR = 0.90
 # Processes that are expected to be busy beside MPAS, or that the monitor itself runs.
 IGNORED = {"srun", "slurmstepd", "slurmd"}
 BUSY_PCPU = 20.0
+# A busy process or one in D state only counts when seen in this many samples (the monitor
+# samples every 15 s), so a one-off `top` or `rpm` from the node's own health checks does not.
+MIN_SAMPLES = 3
+# A node was "waiting on I/O" in a sample when at least this many MPAS ranks were in D state.
+IO_RANKS = 48
 # Per-rank timers (diag/rank_timers.*): a rank is slow in a timer when its total exceeds this
 # multiple of the median rank's. Timers whose median rank spends less than MIN_TIMER_S in them
 # are noise. A rank is "consistently slow" when it is slow in at least CONSISTENT_MIN timers
@@ -60,7 +65,8 @@ def probe_report(label, rows, out):
     out(f"\n== probe {label}: {len(rows)} ranks on {len({r[0] for r in rows})} nodes")
     spin_ref = med([r[4] for r in rows])
     bw_ref = med([r[6] for r in rows])
-    out(f"   median rank: spin {spin_ref:.3f} s, triad {bw_ref:.2f} GB/s")
+    out(f"   median rank: spin {spin_ref:.3f} s, triad {bw_ref:.2f} GB/s, "
+        f"clock {med([r[8] for r in rows]):.0f} MHz")
     slowest = max(rows, key=lambda r: r[4])
     out(f"   spread: spin max/median {slowest[4] / spin_ref:.2f} ({slowest[0]} rank {slowest[1]}), "
         f"triad min/median {min(r[6] for r in rows) / bw_ref:.2f}")
@@ -90,19 +96,23 @@ def probe_report(label, rows, out):
 
 
 def read_monitor(path):
-    """[(epoch, load1, memavail_kB, mhz, n_D, psi, top)] ; top is a list of (pcpu, name)."""
+    """[(epoch, load1, memavail_kB, mhz, n_D_other, psi, top, n_D_mpas)]; top is a list of
+    (pcpu, name). Logs from the first version of the monitor have no separate MPAS count: their
+    D-state column counts every process, so n_D_other is None and n_D_mpas holds that count."""
     samples = []
     for line in Path(path).read_text().splitlines():
         f = line.split("\t")
         if len(f) < 6:
             continue
+        new = len(f) >= 8
         try:
             top = []
-            for tok in (f[6].split() if len(f) > 6 else []):
+            for tok in (f[7 if new else 6].split() if len(f) > (7 if new else 6) else []):
                 pcpu, _, name = tok.partition(":")
                 top.append((float(pcpu), name))
             psi = float(f[5]) if f[5] != "NA" else 0.0
-            samples.append((int(f[0]), float(f[1]), int(f[2]), float(f[3]), int(f[4]), psi, top))
+            nd_other, nd_mpas = (int(f[4]), int(f[6])) if new else (None, int(f[4]))
+            samples.append((int(f[0]), float(f[1]), int(f[2]), float(f[3]), nd_other, psi, top, nd_mpas))
         except ValueError:
             continue
     return samples
@@ -129,22 +139,55 @@ def monitor_report(directory, out):
         reasons = []
         if ref > 0 and mhz[h] < FREQ_FACTOR * ref:
             reasons.append(f"clock {mhz[h]:.0f} MHz vs median {ref:.0f}")
+        busy = {n: c for n, c in busy.items() if c >= MIN_SAMPLES}
         if busy:
             reasons.append("busy: " + ", ".join(f"{n} ({c} samples)" for n, c in sorted(busy.items())))
-        if max(s[4] for s in ss) >= 5:
-            reasons.append(f"{max(s[4] for s in ss)} processes in uninterruptible I/O (D state)")
+        stuck = sum(1 for s in ss if s[4] is not None and s[4] >= 5)
+        if stuck >= MIN_SAMPLES:
+            reasons.append(f"non-MPAS processes in uninterruptible I/O in {stuck} samples")
         if reasons:
             flagged.add(h)
             rows.append(f"   {h:<12} " + "; ".join(reasons))
     lows = sorted(data, key=lambda h: min(s[2] for s in data[h]))[:3]
     out(f"   median clock {ref:.0f} MHz; lowest free memory: "
         + ", ".join(f"{h} {min(s[2] for s in data[h]) / 1e6:.0f} GB" for h in lows))
+
+    # Time the MPAS ranks spent blocked in file I/O: samples with a good share of them in D
+    # state, times the sampling interval.
+    gaps = [b[0] - a[0] for ss in data.values() for a, b in zip(ss, ss[1:]) if b[0] > a[0]]
+    interval = med(gaps) if gaps else 15
+    waits = {h: interval * sum(1 for s in ss if s[7] >= IO_RANKS) for h, ss in data.items()}
+    in_io = sorted(waits.values())
+    out(f"   I/O wait (>= {IO_RANKS} ranks in D state, {interval:.0f} s samples): "
+        f"median node {med(in_io):.0f} s, max {in_io[-1]:.0f} s, "
+        f"{sum(1 for w in in_io if w > 0)} of {len(in_io)} nodes had any")
     out("\n".join(rows) if rows else "   no node stands out")
     return flagged
 
 
+def _plausible_seconds(raw, nranks):
+    """True when the first timer ('total time') holds a sensible time on every rank."""
+    return all(0.0 < v < 1e8 for v in raw[:2 * nranks:2])
+
+
+def _byte_order(raw, nranks, prefix):
+    """MPAS is built with big-endian unformatted output (-convert big_endian, or
+    -fconvert=big-endian for gfortran), so the file is big-endian whatever machine reads it.
+    Fall back to the reader's own order if that does not give plausible seconds (a file from a
+    build without that flag)."""
+    swapped = array("d", raw)
+    swapped.byteswap()
+    big, little = (swapped, raw) if sys.byteorder == "little" else (raw, swapped)
+    for candidate in (big, little):
+        if _plausible_seconds(candidate, nranks):
+            return candidate
+    raise ValueError(f"{prefix}.bin: the first timer's values are not plausible seconds in either "
+                     "byte order, so the file is not what the report expects")
+
+
 def read_rank_timers(prefix):
     """Read <prefix>.txt and <prefix>.bin written by MPAS with MPAS_RANK_TIMERS set.
+    The .bin file is big-endian, as everything MPAS writes unformatted.
 
     Returns (hosts, timers, data): hosts[rank], timers = [(calls, path)], and data[t] an
     array('d') of 2*nranks values, (total_s, slowest_call_s) per rank, for timer t.
@@ -174,6 +217,7 @@ def read_rank_timers(prefix):
     if len(raw) != len(timers) * nranks * 2:
         raise ValueError(f"{prefix}.bin has {len(raw)} values; expected "
                          f"{len(timers)} timers x {nranks} ranks x 2")
+    raw = _byte_order(raw, nranks, prefix)
     stride = nranks * 2
     data = [raw[t * stride:(t + 1) * stride] for t in range(len(timers))]
     return [hosts.get(r, "?") for r in range(nranks)], timers, data
@@ -222,6 +266,13 @@ def rank_timers_report(prefix, out):
         top = ", ".join(f"{k}@{hosts[k]}" for k in r["slowest"][:2])
         out(f"   {r['path'][-48:]:<48} {r['median']:9.1f}  {r['max'] / r['median']:7.2f}  "
             f"{r['n_slow']:>10} ({r['slow_hosts']:>3})      {top}")
+    if not rows:
+        biggest = max(((statistics.median(d[0::2]), p) for (c, p), d in zip(timers, data)
+                       if p != "total time"), default=(0.0, "-"))
+        out(f"   no timer reached a median rank of {MIN_TIMER_S:g} s; the largest is "
+            f"{biggest[1]!r} at {biggest[0]:.4g} s. If that is not the real size of the timers, the "
+            "data is wrong and needs looking at (diag/rank_timers.txt/.bin).")
+        return set()
     if not consistent:
         out(f"   no rank is slow in {need} or more timers")
         return set()
