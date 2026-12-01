@@ -256,6 +256,29 @@ A node is flagged by the probe and the monitor when a rank's fixed work takes mo
 
 The probe costs about a minute of the allocation, so use `diagnostics` when investigating, not in every scaling run. The per-rank timers add nothing to the timed regions of the run, because they are written after `total time` has stopped: one small `MPI_Gather` per timer (32 timers in the 10 km case) and about 25 MB of output at 49152 ranks, at the very end. The monitor wakes once per sample on every node. `studies/repro-slow-ranks-10km-gaeac6.yaml` is a worked example. A probe that finds nothing does not clear the node: a fault that appears only after a long run, or only under MPAS's memory access pattern, would not show up in a few seconds.
 
+## Communication probe
+
+The timers in a model run cannot say how much of the time outside the compute kernels is communication and how much is waiting for slower ranks, because waiting happens inside the MPI calls. `comm-probe.py` times communication on its own: a small MPI program (`config/commprobe/comm-probe.c`) in which every rank does identical work, starts each measurement after a barrier, and runs no model code, so nothing it measures can be load imbalance. Run it at several node counts, or at one count under different settings, and compare.
+
+```bash
+./comm-probe.py submit --nodes 128 176 256 --account <project>     # one job per node count, label "default"
+./comm-probe.py report runs/comm-probe/default
+```
+
+Run it on a login node of the machine it targets, from a clone under the compute file system, as for a study. `--machine` (default `gaeac6`), `--tasks-per-node` (192), `--walltime` (20 minutes) and `--qos` are the usual job settings; `--no-submit` only stages the directories (`runs/comm-probe/<label>/n<nodes>x<tasks>/`), and `-o` replaces one that exists. The job exports the machine's own `env` from `config/machines.yaml` (the CXI settings on Gaea C6). To test other settings give them a new `--label` and change the environment: `--env FI_CXI_RX_MATCH_MODE=software` sets or replaces a variable, `--unset FI_CXI_OFLOW_BUF_SIZE` leaves one out. Keep in mind that the machine's settings exist because large jobs fail without them, so a job without them may fail or hang until its walltime.
+
+What it measures, as microseconds per iteration over ranks (the report prints the median and the maximum, and flags any message that arrived with the wrong contents):
+
+| Test | What it is |
+|---|---|
+| `pingpong` 8 B, 1 MB | One rank on each pair of adjacent nodes, with nothing else running: the unloaded one-way latency and bandwidth between nodes. |
+| `allreduce`, `barrier` | One `MPI_Allreduce` of a double, and `MPI_Barrier`, over all ranks. |
+| `exch_near` | Every rank exchanges 8 KB messages with 6 ranks on its own node (intra-node only). |
+| `exch_far` | Every rank exchanges with the same slot on the next and previous node (inter-node only), 8 KB and 64 KB. |
+| `exch_halo` | Like a model halo exchange: post all receives, post all sends, wait. Six on-node partners, and two off-node ones for the 56 ranks on each node that sit at the edge of its patch of the grid. 8 KB, 64 KB, 256 KB. |
+
+Reading the comparison: `exch_near` should not depend on the node count at all, so a change there points at the nodes and not the network. If `exch_far` and `exch_halo` are the same at 176 and 256 nodes, the network is not why communication costs more at 256, and the time is something else. If they rise with the node count, the MPI or network layer is, and the same run under other settings shows which. The probe gives times per exchange, not per model step: how many exchanges a step makes is not something it knows. It is also a rough stand-in for the model's traffic (real neighbors and message sizes depend on the grid), so use it to compare scales and settings, not to predict model time.
+
 ## Looking at Profiles
 
 A profiled job writes a Score-P measurement directory (its name starts with `scorep_`) in the experiment directory. `sourceme.sh` loads the tools used to examine it (`cube`, `cubelib`, and Qt for the GUI). Source it, and then use Scalasca as usual:

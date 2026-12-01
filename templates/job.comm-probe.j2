@@ -1,0 +1,40 @@
+#! /bin/sh
+#SBATCH --account={{ account }}
+#SBATCH --qos={{ qos }}
+{% for line in sbatch %}
+#SBATCH {{ line }}
+{% endfor %}
+#SBATCH --nodes={{ nodes }}
+#SBATCH --tasks-per-node={{ tasks_per_node }}
+#SBATCH --cpus-per-task=1
+#SBATCH -t {{ walltime }}
+#SBATCH --exclusive
+#SBATCH --job-name={{ name }}
+#SBATCH -o out.probe
+#SBATCH -e err.probe
+
+# Communication probe (config/commprobe/comm-probe.c): MPI timings at this scale, with no model
+# running. Results are in probe.out; read them with `./comm-probe.py report`.
+
+MACHINE_ID={{ machine }}
+source ./module-setup.sh
+module purge
+module use $PWD/modulefiles
+module load mpas/{{ module }}
+module list
+
+{% if mpi == "intel" %}
+export I_MPI_COLL_INTRANODE=shmem
+export I_MPI_PIN=1
+
+{% endif %}
+{% for k, v in env %}
+export {{ k }}={{ v }}
+{% endfor %}
+
+scontrol show hostnames "$SLURM_JOB_NODELIST" | sort > nodes.txt
+env | grep -E '^(SLURM_|FI_|MPICH_|OMP_)' | sort > env.txt
+scontrol show job "$SLURM_JOB_ID" > job.txt 2>&1
+
+$CC -O2 -o comm-probe comm-probe.c || exit 1
+srun -N {{ nodes }} --tasks-per-node={{ tasks_per_node }} --cpus-per-task=1{% if srun_args %} {{ srun_args }}{% endif %} ./comm-probe {{ tasks_per_node }} > probe.out

@@ -103,8 +103,8 @@ def write_provenance(edir, prov):
     (edir / "provenance.yaml").write_text(yaml.safe_dump(prov, sort_keys=False))
 
 
-def submit(edir):
-    r = subprocess.run(["sbatch", "--parsable", "job.fcst"], cwd=str(edir),
+def submit(edir, script="job.fcst"):
+    r = subprocess.run(["sbatch", "--parsable", script], cwd=str(edir),
                        check=True, stdout=subprocess.PIPE, universal_newlines=True)
     jobid = r.stdout.strip().split(";")[0]
     (edir / "jobid").write_text(jobid + "\n")

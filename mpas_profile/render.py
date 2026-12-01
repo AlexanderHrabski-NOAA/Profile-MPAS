@@ -32,6 +32,15 @@ def job(exp, mpas_bin):
         diagnostics=exp.diagnostics)
 
 
+def comm_probe_job(machine_key, name, account, qos, nodes, tasks_per_node, walltime, env):
+    """Job card for the communication probe. `env` is the final ((name, value), ...) to export."""
+    m = load_machines()[machine_key]
+    return _env.get_template("job.comm-probe.j2").render(
+        name=name, account=account, qos=qos, nodes=nodes, tasks_per_node=tasks_per_node,
+        walltime=walltime, machine=m.key, module=m.module, mpi=m.mpi, sbatch=m.sbatch,
+        srun_args=" ".join(m.srun_args), env=tuple(env))
+
+
 def namelist(exp, res):
     return _env.get_template("namelist.atmosphere.j2").render(
         dt=res.dt, start_time=exp.start_time, run_duration=exp.run_duration,
