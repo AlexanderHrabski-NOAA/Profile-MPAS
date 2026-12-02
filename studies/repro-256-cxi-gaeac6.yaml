@@ -1,0 +1,55 @@
+# A 256-node reproducer of the slow 10 km run on Gaea C6, with a 176-node baseline, and the
+# Cray MPICH / CXI reporting that `diagnostics: true` now switches on (see "Node diagnostics"
+# in the README).
+#
+# Why: the 256-node runs spend ~290 s per run outside the compute timers (176 nodes: <= 129 s),
+# and the communication probe found nothing wrong with the network when the ranks are in
+# lockstep. The jobs that failed before FI_CXI_RX_MATCH_MODE=hybrid and
+# FI_CXI_OFLOW_BUF_SIZE were set are the same sizes that are slow now, which points at message
+# matching: in hybrid mode the NIC moves matching to software when its hardware resources run
+# out, and fi_cxi(7) says that flow control then "impact[s] performance significantly". This
+# run records what the NIC counters say about that, and what was in the environment.
+#
+# Settings are the same as 10km_repro_n256x192_a (the first 256-node run with diagnostics),
+# except that this runs one forecast day instead of two (1728 steps instead of 3456). Per-step
+# numbers (step mean, the share of time outside the compute timers) compare directly with it;
+# totals, such as integration time, are about half, and the init time (~330 s at 256 nodes) is
+# the same. The MPI reporting only reports.
+#
+# What to look at afterwards:
+#   - diag/cxi/counters-<host>   the per-NIC counters at MPI_Finalize (one file per host; the
+#                                format is HPE's, so read it before building anything on it)
+#   - the Slurm output of the job   the counter summary, MPICH_ENV_DISPLAY, the MPI version,
+#                                the MPI memory high-water mark
+#   - diag/env.txt               the environment MPAS ran with
+#   - ./diag-report.py runs/repro-slow-ranks-10km-gaeac6/experiments/10km_repro_n256x192_cxi
+# The 176-node run (10km_repro_n176x192_cxi) is the baseline: it was clean in the first study
+# (non-compute time <= 129 s), so counters that differ between it and the 256-node run are the
+# ones to look at. Same settings, so only the size changes.
+#
+# Same study name as the repro study on purpose: its patched build is reused, and the
+# experiment name is new, so nothing there is overwritten (only runs/<study>/study.yaml is
+# replaced by this file, as with studies/repro-256-exclude-gaeac6.yaml).
+#
+# Run on a C6 login node (gaea61-gaea66), from a clone under /gpfs/f6, with:
+#   ./build-and-run.py studies/repro-256-cxi-gaeac6.yaml
+# (to run only one size, delete the other from `zip:`)
+study: repro-slow-ranks-10km-gaeac6
+
+defaults:
+  machine: gaeac6
+  account: sfs-cpu
+  resolution: 10km
+  profile: native
+  mpas:
+    ref: MPAS-v8.4.2-1.19
+  output: false
+  run_duration: "1_00:00:00"   # half the earlier runs; init (~330 s at 256 nodes) is the same
+  tasks_per_node: 192
+  diagnostics: true
+
+experiments:
+  - zip:
+      nodes: [256, 176]
+      name: [10km_repro_n256x192_cxi, 10km_repro_n176x192_cxi]
+      walltime: ["00:25:00", "00:25:00"]

@@ -53,7 +53,6 @@ export SCOREP_TOTAL_MEMORY=4095M
 mkdir -p diag/monitor
 rm -f diag/stop
 scontrol show hostnames "$SLURM_JOB_NODELIST" | sort > diag/nodes.txt
-env | grep -E '^(SLURM_|FI_|MPICH_|OMP_)' | sort > diag/env.txt
 scontrol show job "$SLURM_JOB_ID" > diag/job.txt 2>&1
 
 # The patched MPAS (see config/diag/mpas-rank-timers.patch) then writes every rank's timer
@@ -65,6 +64,18 @@ if $CC -O2 -o diag/node-probe diag/node-probe.c > diag/probe.build.txt 2>&1; the
 else
   echo "diag: could not build the node probe (see diag/probe.build.txt)" >&2
 fi
+
+# Cray MPICH and libfabric reporting for the MPAS step only (set after the probe so that the
+# probe does not write into the same files). These report; they do not change how MPI
+# communicates. The counter report at MPI_Finalize goes to diag/cxi/counters-<host>; the rest
+# goes to the job's Slurm output.
+mkdir -p diag/cxi
+export MPICH_OFI_CXI_COUNTER_REPORT=3
+export MPICH_OFI_CXI_COUNTER_REPORT_FILE=diag/cxi/counters-
+export MPICH_ENV_DISPLAY=1
+export MPICH_VERSION_DISPLAY=1
+export MPICH_MEMORY_REPORT=1
+env | grep -E '^(SLURM_|FI_|MPICH_|OMP_)' | sort > diag/env.txt
 
 srun --overlap -N {{ nodes }} --ntasks-per-node=1 --cpus-per-task=1 --cpu-bind=none \
      ./diag/node-monitor.sh diag > /dev/null 2> diag/monitor.err &

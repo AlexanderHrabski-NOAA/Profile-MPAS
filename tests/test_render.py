@@ -127,3 +127,27 @@ def test_diagnostics_job_card():
     assert job.rstrip().endswith("exit $MPAS_STATUS")                  # MPAS's status survives
     # the MPAS launch line is the one a plain card has
     assert "\nsrun " + launch + " /b/mpas_atmosphere\n" in plain
+
+
+MPI_REPORTING = {
+    "MPICH_OFI_CXI_COUNTER_REPORT": "3",
+    "MPICH_OFI_CXI_COUNTER_REPORT_FILE": "diag/cxi/counters-",
+    "MPICH_ENV_DISPLAY": "1", "MPICH_VERSION_DISPLAY": "1", "MPICH_MEMORY_REPORT": "1",
+}
+
+
+def test_diagnostics_mpi_reporting():
+    plain = render.job(gaea(), "/b/mpas_atmosphere")
+    assert "MPICH_" not in plain and "diag/cxi" not in plain
+    job = render.job(gaea(diagnostics=True), "/b/mpas_atmosphere")
+    for k, v in MPI_REPORTING.items():
+        assert f"\nexport {k}={v}\n" in job
+    # set after the probe (which would otherwise write into the same files) and before MPAS,
+    # and the env dump comes after them so diag/env.txt records what MPAS ran with
+    last = max(job.index(f"export {k}=") for k in MPI_REPORTING)
+    first = min(job.index(f"export {k}=") for k in MPI_REPORTING)
+    assert job.index("./diag/node-probe >") < first
+    assert last < job.index("> diag/env.txt") < job.index("srun --overlap") < job.index("/b/mpas_atmosphere\n")
+    assert job.index("mkdir -p diag/cxi") < first
+    # the machine's CXI settings are untouched
+    assert "\nexport FI_CXI_RX_MATCH_MODE=hybrid\n" in job
