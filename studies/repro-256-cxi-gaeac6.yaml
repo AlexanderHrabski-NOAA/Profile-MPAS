@@ -17,10 +17,12 @@
 # the same. The MPI reporting only reports.
 #
 # What to look at afterwards:
-#   - diag/cxi/counters-<host>   the per-NIC counters at MPI_Finalize (one file per host; the
-#                                format is HPE's, so read it before building anything on it)
-#   - the Slurm output of the job   the counter summary, MPICH_ENV_DISPLAY, the MPI version,
-#                                the MPI memory high-water mark
+#   - the job's Slurm output (out.fcst_native)   the counter summary at MPI_Finalize (min, mean
+#                                and max over NICs), MPICH_ENV_DISPLAY, the MPI version, the MPI
+#                                memory high-water mark
+#   - diag/cxi/counters-.<host>  written only for some hosts: in the first run, 3 of 176 hosts,
+#                                the same number as the NICs with network timeouts, and none
+#                                at 256 nodes, which had none. It is not a per-node dump.
 #   - diag/env.txt               the environment MPAS ran with
 #   - ./diag-report.py runs/repro-slow-ranks-10km-gaeac6/experiments/10km_repro_n256x192_cxi
 # The 176-node run (10km_repro_n176x192_cxi) is the baseline: it was clean in the first study

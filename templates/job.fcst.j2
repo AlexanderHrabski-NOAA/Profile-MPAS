@@ -67,8 +67,8 @@ fi
 
 # Cray MPICH and libfabric reporting for the MPAS step only (set after the probe so that the
 # probe does not write into the same files). These report; they do not change how MPI
-# communicates. The counter report at MPI_Finalize goes to diag/cxi/counters-<host>; the rest
-# goes to the job's Slurm output.
+# communicates. The counter summary at MPI_Finalize (min/mean/max over NICs) goes to the job's
+# Slurm output; diag/cxi/counters-.<host> files appear only for some hosts (see the README).
 mkdir -p diag/cxi
 export MPICH_OFI_CXI_COUNTER_REPORT=3
 export MPICH_OFI_CXI_COUNTER_REPORT_FILE=diag/cxi/counters-
