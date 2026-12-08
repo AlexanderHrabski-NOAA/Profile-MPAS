@@ -34,7 +34,7 @@ EXPERIMENT_KEYS = set(DEFAULTS) | {
 # boolean form is still accepted: true -> scalasca, false -> native.
 PROFILE_MODES = ("scalasca", "native")
 _PROFILE_ALIASES = {True: "scalasca", False: "native"}
-MPAS_KEYS = {"ref", "repo"}
+MPAS_KEYS = {"ref", "repo", "fflags"}
 PIO_KEYS = {"num_iotasks", "stride", "iotasks_per_node", "io_type"}
 # Values MPAS accepts for the io_type stream attribute.
 IO_TYPES = ("pnetcdf", "pnetcdf,cdf5", "netcdf", "netcdf4")
@@ -64,6 +64,7 @@ class Experiment:
     pio_io_type: Optional[str] = None  # io_type on the output streams; None = MPAS default
     machine: str = DEFAULT_MACHINE    # a key in config/machines.yaml
     diagnostics: bool = False         # node probes and a node monitor around the run
+    fflags: str = ""                  # extra Fortran flags for the MPAS build (mpas.fflags)
 
     @property
     def scorep(self):
@@ -78,7 +79,8 @@ class Experiment:
     def build_tag(self):
         """Experiments with the same build tag (and commit and machine) share one build.
         `diagnostics` needs MPAS patched to write per-rank timers, which is its own build."""
-        return self.tag + "-diag" if self.diagnostics else self.tag
+        tag = self.tag + "-diag" if self.diagnostics else self.tag
+        return f"{tag}-{flag_label(self.fflags)}" if self.fflags else tag
 
 
 @dataclass
@@ -155,6 +157,11 @@ def expand_entry(entry):
 
 def slug(text):
     return re.sub(r"[^A-Za-z0-9._-]+", "-", str(text)).strip("-")
+
+
+def flag_label(flags):
+    """A directory-safe label for a string of compiler flags: '-march=znver4 -O3' -> 'march-znver4-O3'."""
+    return re.sub(r"-+", "-", slug(flags))
 
 
 def _positive_int(spec, key, where):
@@ -267,6 +274,13 @@ def build_experiment(spec, where, machines=None):
     pio_n, pio_stride, pio_pn, io_type = resolve_pio(
         spec.get("pio") or {}, nodes, ntasks, tpn, where)
 
+    fflags = mpas.get("fflags", "")
+    if not isinstance(fflags, str):
+        raise SetupError(f"{where}: mpas.fflags must be a string of compiler flags.")
+    fflags = " ".join(fflags.split())
+    if fflags and not flag_label(fflags):
+        raise SetupError(f"{where}: mpas.fflags {fflags!r} has no usable characters.")
+
     ref = mpas.get("ref")
     name = spec.get("name")
     if not name:
@@ -284,6 +298,8 @@ def build_experiment(spec, where, machines=None):
             parts.append(slug(io_type))
         if spec["diagnostics"]:
             parts.append("diag")
+        if fflags:
+            parts.append(flag_label(fflags))
         if machine.key != DEFAULT_MACHINE:
             parts.append(machine.key)
         name = "_".join(parts)
@@ -298,7 +314,7 @@ def build_experiment(spec, where, machines=None):
         mpas_ref=None if ref is None else str(ref), mpas_repo=mpas.get("repo"),
         output=spec["output"], pio_num_iotasks=pio_n, pio_stride=pio_stride,
         pio_iotasks_per_node=pio_pn, pio_io_type=io_type, machine=machine.key,
-        diagnostics=spec["diagnostics"],
+        diagnostics=spec["diagnostics"], fflags=fflags,
     )
 
 

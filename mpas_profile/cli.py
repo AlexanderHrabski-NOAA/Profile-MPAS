@@ -71,7 +71,7 @@ def run(argv):
     builds = {}
     for e in study.experiments:
         source, sha = sources[e.name]
-        builds.setdefault((sha, e.scorep, e.machine, e.diagnostics),
+        builds.setdefault((sha, e.scorep, e.machine, e.diagnostics, e.fflags),
                           (source, build.build_dir(study_dir, sha, e.build_tag, e.machine)))
 
     print("\nExperiments:")
@@ -81,9 +81,9 @@ def run(argv):
            for e in study.experiments],
           ["name", "machine", "res", "nodes", "ranks", "tpn", "mpas", "profile", "output", "pio"])
     print(f"\nBuilds: {len(builds)}")
-    for (sha, scorep, machine, diag), (source, bdir) in builds.items():
+    for (sha, scorep, machine, diag, fflags), (source, bdir) in builds.items():
         patches = [build.DIAG_PATCH] if diag else []
-        state = "reuse" if build.is_built(bdir, sha, patches) and not args.rebuild else "build"
+        state = "reuse" if build.is_built(bdir, sha, patches, fflags) and not args.rebuild else "build"
         print(f"  {bdir.name}  [{state}]")
 
     # Rendering every template now catches template errors before any build.
@@ -110,9 +110,9 @@ def run(argv):
     print("\nBuilding...")
     study_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy(args.setup, study_dir / "study.yaml")
-    for (sha, scorep, machine, diag), (source, bdir) in builds.items():
+    for (sha, scorep, machine, diag, fflags), (source, bdir) in builds.items():
         build.ensure_build(bdir, source, sha, scorep, rebuild=args.rebuild, machine=machine,
-                           patches=[build.DIAG_PATCH] if diag else [])
+                           patches=[build.DIAG_PATCH] if diag else [], fflags=fflags)
 
     print("\nPartitioning...")
     for key, n in needed:
@@ -129,6 +129,8 @@ def run(argv):
             shutil.rmtree(edir)
         mpas_info = {"ref": e.mpas_ref or "(submodule pin)", "commit": sha,
                      "source": str(source), "build": str(bdir)}
+        if e.fflags:
+            mpas_info["fflags"] = e.fflags
         if e.diagnostics:
             mpas_info["patches"] = [{"name": build.DIAG_PATCH.name,
                                      "sha256": build.patch_digest(build.DIAG_PATCH)}]

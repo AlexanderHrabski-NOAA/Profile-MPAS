@@ -269,3 +269,15 @@ def test_diagnostics_key():
         config.build_experiment({**base, "diagnostics": "yes"}, "t")
     with pytest.raises(SetupError, match="needs 'profile: native'"):
         config.build_experiment({**base, "profile": "scalasca", "diagnostics": True}, "t")
+
+
+def test_fflags_key():
+    base = {"resolution": "60km", "nodes": 2, "tasks_per_node": 96, "profile": "native"}
+    off = config.build_experiment(base, "t")
+    on = config.build_experiment({**base, "mpas": {"fflags": "-march=znver4  -fp-model=precise"}}, "t")
+    assert off.fflags == "" and off.build_tag == "native"            # existing names unchanged
+    assert on.fflags == "-march=znver4 -fp-model=precise"            # whitespace normalized
+    assert on.build_tag == "native-march-znver4-fp-model-precise"
+    assert on.name.endswith("_march-znver4-fp-model-precise")
+    with pytest.raises(SetupError, match="fflags must be a string"):
+        config.build_experiment({**base, "mpas": {"fflags": ["-O3"]}}, "t")

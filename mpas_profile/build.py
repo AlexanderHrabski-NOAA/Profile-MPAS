@@ -1,6 +1,7 @@
 """Clone MPAS at a ref and build it. One build per (commit, scorep)."""
 
 import hashlib
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -105,22 +106,26 @@ def patch_digest(patch):
     return hashlib.sha256(Path(patch).read_bytes()).hexdigest()
 
 
-def stamp_text(sha, patches=()):
-    """What a finished build's stamp holds: the commit, and any patches (so that a changed
-    patch is not mistaken for the build that has it). Unpatched builds keep the plain form."""
-    return sha + "\n" + "".join(f"patch {Path(p).name} {patch_digest(p)}\n" for p in patches)
+def stamp_text(sha, patches=(), fflags=""):
+    """What a finished build's stamp holds: the commit, any patches and any extra Fortran
+    flags (so that a changed one is not mistaken for the build that has it). Plain builds
+    keep the plain form."""
+    return (sha + "\n" + "".join(f"patch {Path(p).name} {patch_digest(p)}\n" for p in patches)
+            + (f"fflags {fflags}\n" if fflags else ""))
 
 
-def is_built(bdir, sha, patches=()):
+def is_built(bdir, sha, patches=(), fflags=""):
     stamp = Path(bdir) / STAMP
-    return stamp.exists() and stamp.read_text() == stamp_text(sha, patches)
+    return stamp.exists() and stamp.read_text() == stamp_text(sha, patches, fflags)
 
 
-def ensure_build(bdir, source, sha, scorep, rebuild=False, machine=DEFAULT_MACHINE, patches=()):
+def ensure_build(bdir, source, sha, scorep, rebuild=False, machine=DEFAULT_MACHINE, patches=(),
+                 fflags=""):
     """Clone and build unless a finished build already exists. `patches` are applied to the
-    clone (git apply) before it is built."""
+    clone (git apply) before it is built. `fflags` is exported as FFLAGS, which CMake takes as
+    the initial CMAKE_Fortran_FLAGS (they come before the flags MPAS and Release add)."""
     bdir = Path(bdir)
-    if is_built(bdir, sha, patches) and not rebuild:
+    if is_built(bdir, sha, patches, fflags) and not rebuild:
         print(f"  Reusing build {bdir.name}")
         return
     if bdir.exists():
@@ -148,10 +153,12 @@ def ensure_build(bdir, source, sha, scorep, rebuild=False, machine=DEFAULT_MACHI
     mod.parent.mkdir(parents=True, exist_ok=True)
     mod.write_text(render.modulefile(scorep, machine))
 
-    print(f"  Building {bdir.name} ({'with' if scorep else 'without'} Scorep wrappers)")
+    print(f"  Building {bdir.name} ({'with' if scorep else 'without'} Scorep wrappers)"
+          + (f", FFLAGS={fflags}" if fflags else ""))
+    env = {**os.environ, "FFLAGS": fflags} if fflags else None
     subprocess.run(["bash", "-c", BUILD_SCRIPT, "build", str(bdir), m.lmod_init, m.module,
                     " ".join(f"{w}={c}" for w, c in m.wrapper_compilers)],
-                   check=True)
+                   check=True, env=env)
     if not mpas_bin(bdir).exists():
         raise SetupError(f"Build finished but {mpas_bin(bdir)} does not exist.")
-    (bdir / STAMP).write_text(stamp_text(sha, patches))
+    (bdir / STAMP).write_text(stamp_text(sha, patches, fflags))

@@ -1,0 +1,30 @@
+# Effect of Fortran vectorization flags on the 10 km case on Gaea C6 (AMD EPYC 9654, Zen 4).
+# The default MPAS build is `ifx -O3` for the baseline x86-64 ISA (no AVX2/FMA/AVX-512): mpifort
+# is a plain MPICH wrapper, so the craype-x86-genoa target flags are never applied.
+# `mpas.fflags` is exported as FFLAGS and becomes the initial CMAKE_Fortran_FLAGS; each distinct
+# value gets its own build. `fp-model=precise` rows show how much of the gain survives strict
+# rounding (FMA contraction and reassociation are what change results).
+# Run on a C6 login node (gaea61-gaea66), from a clone under /gpfs/f6, with:
+#   ./build-and-run.py studies/vector-flags-10km-gaeac6.yaml
+study: vector-flags-10km-gaeac6
+
+defaults:
+  machine: gaeac6
+  account: sfs-cpu
+  resolution: 10km
+  profile: native
+  mpas:
+    ref: MPAS-v8.4.2-1.19
+  output: false
+  run_duration: "2_00:00:00"
+  tasks_per_node: 192
+  nodes: 64
+  walltime: "01:00:00"
+
+experiments:
+  - sweep:
+      mpas.fflags:
+        - ""                                         # baseline: -O3 only
+        - "-march=core-avx2"                         # 256-bit + FMA
+        - "-march=znver4"                            # Zen 4 target (AVX2/AVX-512/FMA)
+        - "-march=core-avx2 -fp-model=precise"       # AVX2 with strict FP semantics
