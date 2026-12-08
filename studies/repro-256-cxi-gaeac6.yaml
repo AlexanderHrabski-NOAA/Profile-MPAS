@@ -46,7 +46,7 @@ defaults:
   mpas:
     ref: MPAS-v8.4.2-1.19
   output: false
-  run_duration: "1_00:00:00"   # half the earlier runs; init (~330 s at 256 nodes) is the same
+  run_duration: "2_00:00:00"   # half the earlier runs; init (~330 s at 256 nodes) is the same
   tasks_per_node: 192
   diagnostics: true
 
